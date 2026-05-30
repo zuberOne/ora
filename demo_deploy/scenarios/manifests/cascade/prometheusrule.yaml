@@ -1,0 +1,45 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cascade-alerts
+  namespace: ora-test
+  labels:
+    release: kube-prom
+spec:
+  groups:
+    - name: cascade
+      interval: 15s
+      rules:
+        - alert: FakePostgresDown
+          expr: |
+            kube_deployment_status_replicas_ready{
+              deployment="fake-postgres", namespace="ora-test"
+            } == 0
+          for: 30s
+          labels:
+            severity: page
+            namespace: ora-test
+            service: fake-postgres
+            tier: database
+          annotations:
+            summary: "fake-postgres has 0 ready replicas"
+            description: >
+              The fake-postgres deployment in ora-test has 0 ready replicas.
+              Downstream services depending on this database may be affected.
+        - alert: FakeAppCrashLooping
+          expr: |
+            kube_pod_container_status_restarts_total{
+              namespace="ora-test", container="app",
+              pod=~"fake-app-.*"
+            } > 3
+          for: 30s
+          labels:
+            severity: page
+            namespace: ora-test
+            service: fake-app
+            tier: application
+          annotations:
+            summary: "fake-app pods are crash-looping"
+            description: >
+              Pods in deployment fake-app have restarted more than 3 times.
+              Likely failing to connect to fake-postgres:5432.

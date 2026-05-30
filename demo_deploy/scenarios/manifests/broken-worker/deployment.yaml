@@ -1,0 +1,25 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: broken-worker
+  namespace: ora-test
+  labels:
+    app: broken-worker
+    scenario: broken-worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: broken-worker
+  template:
+    metadata:
+      labels:
+        app: broken-worker
+    spec:
+      containers:
+        - name: worker
+          image: nonexistent-registry.invalid/broken-image:latest
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"

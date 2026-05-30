@@ -1,0 +1,29 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: crash-worker-alerts
+  namespace: ora-test
+  labels:
+    release: kube-prom
+spec:
+  groups:
+    - name: crash-worker
+      interval: 15s
+      rules:
+        - alert: CrashWorkerCrashLooping
+          expr: |
+            kube_pod_container_status_restarts_total{
+              namespace="ora-test", container="worker",
+              pod=~"crash-worker-.*"
+            } > 3
+          for: 30s
+          labels:
+            severity: page
+            namespace: ora-test
+            service: crash-worker
+          annotations:
+            summary: "crash-worker pods are crash-looping"
+            description: >
+              Pods in deployment crash-worker (namespace ora-test) have restarted
+              more than 3 times. Container exits with code 1 — missing config file
+              /etc/worker/config.yaml.

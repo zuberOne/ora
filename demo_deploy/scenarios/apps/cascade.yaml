@@ -1,0 +1,25 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ora-demo-cascade
+  namespace: argocd
+  labels:
+    scenario: cascade
+    part-of: ora-demo
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/zuberOne/ora.git
+    targetRevision: main
+    path: demo_deploy/scenarios/manifests/cascade
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ora-test
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

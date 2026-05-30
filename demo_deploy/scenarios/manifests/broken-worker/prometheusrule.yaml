@@ -1,0 +1,26 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: broken-worker-alerts
+  namespace: ora-test
+  labels:
+    release: kube-prom
+spec:
+  groups:
+    - name: broken-worker
+      interval: 15s
+      rules:
+        - alert: BrokenWorkerDown
+          expr: |
+            kube_deployment_status_replicas_ready{deployment="broken-worker", namespace="ora-test"} == 0
+          for: 30s
+          labels:
+            severity: page
+            namespace: ora-test
+            service: broken-worker
+          annotations:
+            summary: "broken-worker has 0 ready replicas"
+            description: >
+              Deployment broken-worker in ora-test has 0 ready replicas.
+              Pods are in ImagePullBackOff — image nonexistent-registry.invalid/broken-image:latest
+              does not exist.
