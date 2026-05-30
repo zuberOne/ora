@@ -1,0 +1,127 @@
+{
+  "timestamp": "2026-05-30T12:54:56.940848+00:00",
+  "alert": {
+    "receiver": "ora",
+    "status": "firing",
+    "alerts": [
+      {
+        "status": "resolved",
+        "labels": {
+          "alertname": "KubePodNotReady",
+          "job": "kube-state-metrics",
+          "namespace": "ora-test",
+          "pod": "broken-worker-84594fb894-594bl",
+          "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+          "severity": "warning"
+        },
+        "annotations": {
+          "description": "Pod ora-test/broken-worker-84594fb894-594bl has been in a non-ready state for longer than 15 minutes on cluster .",
+          "runbook_url": "https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodnotready",
+          "summary": "Pod has been in a non-ready state for more than 15 minutes."
+        },
+        "startsAt": "2026-05-30T11:32:46.139Z",
+        "endsAt": "2026-05-30T12:34:16.139Z",
+        "generatorURL": "http://kube-prom-kube-prometheus-prometheus.monitoring:9090/graph?g0.expr=sum+by+%28namespace%2C+pod%2C+job%2C+cluster%29+%28max+by+%28namespace%2C+pod%2C+job%2C+cluster%29+%28kube_pod_status_phase%7Bjob%3D%22kube-state-metrics%22%2Cnamespace%3D~%22.%2A%22%2Cphase%3D~%22Pending%7CUnknown%22%7D%29+%2A+on+%28namespace%2C+pod%2C+cluster%29+group_left+%28%29+topk+by+%28namespace%2C+pod%2C+cluster%29+%281%2C+max+by+%28namespace%2C+pod%2C+owner_kind%2C+cluster%29+%28kube_pod_owner%7Bowner_kind%21%3D%22Job%22%7D%29%29%29+%3E+0&g0.tab=1",
+        "fingerprint": "25d9c6fb846b2dc8"
+      },
+      {
+        "status": "firing",
+        "labels": {
+          "alertname": "KubePodNotReady",
+          "job": "kube-state-metrics",
+          "namespace": "ora-test",
+          "pod": "broken-worker-84594fb894-5whqf",
+          "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+          "severity": "warning"
+        },
+        "annotations": {
+          "description": "Pod ora-test/broken-worker-84594fb894-5whqf has been in a non-ready state for longer than 15 minutes on cluster .",
+          "runbook_url": "https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodnotready",
+          "summary": "Pod has been in a non-ready state for more than 15 minutes."
+        },
+        "startsAt": "2026-05-30T12:49:16.139Z",
+        "endsAt": "0001-01-01T00:00:00Z",
+        "generatorURL": "http://kube-prom-kube-prometheus-prometheus.monitoring:9090/graph?g0.expr=sum+by+%28namespace%2C+pod%2C+job%2C+cluster%29+%28max+by+%28namespace%2C+pod%2C+job%2C+cluster%29+%28kube_pod_status_phase%7Bjob%3D%22kube-state-metrics%22%2Cnamespace%3D~%22.%2A%22%2Cphase%3D~%22Pending%7CUnknown%22%7D%29+%2A+on+%28namespace%2C+pod%2C+cluster%29+group_left+%28%29+topk+by+%28namespace%2C+pod%2C+cluster%29+%281%2C+max+by+%28namespace%2C+pod%2C+owner_kind%2C+cluster%29+%28kube_pod_owner%7Bowner_kind%21%3D%22Job%22%7D%29%29%29+%3E+0&g0.tab=1",
+        "fingerprint": "714c66483cc01cd1"
+      },
+      {
+        "status": "firing",
+        "labels": {
+          "alertname": "KubePodNotReady",
+          "job": "kube-state-metrics",
+          "namespace": "ora-test",
+          "pod": "broken-worker-84594fb894-cd8fb",
+          "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+          "severity": "warning"
+        },
+        "annotations": {
+          "description": "Pod ora-test/broken-worker-84594fb894-cd8fb has been in a non-ready state for longer than 15 minutes on cluster .",
+          "runbook_url": "https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodnotready",
+          "summary": "Pod has been in a non-ready state for more than 15 minutes."
+        },
+        "startsAt": "2026-05-30T12:49:16.139Z",
+        "endsAt": "0001-01-01T00:00:00Z",
+        "generatorURL": "http://kube-prom-kube-prometheus-prometheus.monitoring:9090/graph?g0.expr=sum+by+%28namespace%2C+pod%2C+job%2C+cluster%29+%28max+by+%28namespace%2C+pod%2C+job%2C+cluster%29+%28kube_pod_status_phase%7Bjob%3D%22kube-state-metrics%22%2Cnamespace%3D~%22.%2A%22%2Cphase%3D~%22Pending%7CUnknown%22%7D%29+%2A+on+%28namespace%2C+pod%2C+cluster%29+group_left+%28%29+topk+by+%28namespace%2C+pod%2C+cluster%29+%281%2C+max+by+%28namespace%2C+pod%2C+owner_kind%2C+cluster%29+%28kube_pod_owner%7Bowner_kind%21%3D%22Job%22%7D%29%29%29+%3E+0&g0.tab=1",
+        "fingerprint": "59facfa495f8167b"
+      }
+    ],
+    "groupLabels": {
+      "alertname": "KubePodNotReady",
+      "namespace": "ora-test"
+    },
+    "commonLabels": {
+      "alertname": "KubePodNotReady",
+      "job": "kube-state-metrics",
+      "namespace": "ora-test",
+      "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+      "severity": "warning"
+    },
+    "commonAnnotations": {
+      "runbook_url": "https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodnotready",
+      "summary": "Pod has been in a non-ready state for more than 15 minutes."
+    },
+    "externalURL": "http://kube-prom-kube-prometheus-alertmanager.monitoring:9093",
+    "version": "4",
+    "groupKey": "{}/{namespace=\"ora-test\"}:{alertname=\"KubePodNotReady\", namespace=\"ora-test\"}",
+    "truncatedAlerts": 0
+  },
+  "report": {
+    "probable_cause": "The broken-worker deployment in ora-test references an unresolvable image (nonexistent-registry.invalid/broken-image:latest); all pods are stuck in ImagePullBackOff because the registry hostname fails DNS resolution, leaving containers never Ready.",
+    "confidence": "high",
+    "evidence": [
+      {
+        "observation": "All broken-worker pods are Pending with container 'worker' in ImagePullBackOff",
+        "source": "kubectl_get pod (ora-test, app=broken-worker)",
+        "details": "phase=Pending, condition Ready=False reason=ContainersNotReady 'containers with unready status: [worker]'; restartCount 0, started=false"
+      },
+      {
+        "observation": "Image pull fails because the registry host does not resolve",
+        "source": "kubectl_get pod containerStatuses",
+        "details": "image=nonexistent-registry.invalid/broken-image:latest; waiting message: 'Back-off pulling image ... ErrImagePull: ... dial tcp: lookup nonexistent-registry.invalid on 192.168.49.1:53: no such host'"
+      },
+      {
+        "observation": "Matches runbook deployment-down Step 4b (ImagePullBackOff)",
+        "source": "read_runbook k8s/deployment-down",
+        "details": "Runbook: bad/incorrect image tag, likely a bad CI/CD push; fix is re-run pipeline or rollback"
+      }
+    ],
+    "recent_changes_in_blast_radius": [
+      "broken-worker-84594fb894 ReplicaSet rolled out ~2026-05-30T12:33:50Z with image nonexistent-registry.invalid/broken-image:latest"
+    ],
+    "suggested_actions": [
+      "1. Fix the deployment image reference to a valid registry/tag: kubectl -n ora-test set image deploy/broken-worker worker=<valid-image>, or rollback: kubectl -n ora-test rollout undo deploy/broken-worker",
+      "2. If image tag is intentionally external, verify registry hostname/DNS and imagePullSecrets exist",
+      "3. Watch pods recover: kubectl -n ora-test rollout status deploy/broken-worker; confirm alert clears",
+      "4. Follow up in k8s repo to correct the manifest so CI/CD doesn't reintroduce the bad image"
+    ],
+    "runbook_references": [
+      "k8s/deployment-down \u2014 Step 4b ImagePullBackOff; Step 5 Rollback"
+    ],
+    "key_log_lines": [
+      {
+        "source": "ora-test/broken-worker-84594fb894-5whqf container=worker",
+        "lines": "Back-off pulling image \"nonexistent-registry.invalid/broken-image:latest\": ErrImagePull: Error response from daemon: Get \"https://nonexistent-registry.invalid/v2/\": dial tcp: lookup nonexistent-registry.invalid on 192.168.49.1:53: no such host"
+      }
+    ]
+  }
+}

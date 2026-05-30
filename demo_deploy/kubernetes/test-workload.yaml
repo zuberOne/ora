@@ -1,0 +1,56 @@
+---
+# A deployment with a bad image to simulate a CrashLoopBackOff / ImagePullBackOff
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: broken-worker
+  namespace: ora-test
+  labels:
+    app: broken-worker
+    test: ora
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: broken-worker
+  template:
+    metadata:
+      labels:
+        app: broken-worker
+    spec:
+      containers:
+        - name: worker
+          image: nonexistent-registry.invalid/broken-image:latest
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+---
+# PrometheusRule that fires when broken-worker has zero ready replicas
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ora-test-alerts
+  namespace: ora-test
+  labels:
+    # These labels must match the kube-prom-stack ruleSelector
+    release: kube-prom
+spec:
+  groups:
+    - name: ora-test
+      interval: 15s
+      rules:
+        - alert: BrokenWorkerDown
+          expr: |
+            kube_deployment_status_replicas_ready{deployment="broken-worker", namespace="ora-test"} == 0
+          for: 30s
+          labels:
+            severity: page
+            namespace: ora-test
+            service: broken-worker
+          annotations:
+            summary: "broken-worker deployment has 0 ready replicas"
+            description: >
+              Deployment broken-worker in namespace ora-test has had 0 ready replicas
+              for more than 30 seconds. Pods are likely in ImagePullBackOff.
+              Check image: nonexistent-registry.invalid/broken-image:latest

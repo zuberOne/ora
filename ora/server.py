@@ -1,0 +1,313 @@
+import json
+import logging
+from pathlib import Path
+
+import uvicorn
+from fastapi import FastAPI, BackgroundTasks, HTTPException
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from ora.agent import run_triage, save_report
+from ora.alertmanager import AlertmanagerWebhook
+from ora.config import settings
+from ora.slack import post_to_slack
+
+app = FastAPI(title="Ora", version="0.1.0")
+log = logging.getLogger(__name__)
+
+
+@app.get("/healthz")
+async def healthz():
+    return {"status": "ok"}
+
+
+@app.post("/webhook")
+async def webhook(payload: AlertmanagerWebhook, bg: BackgroundTasks):
+    if payload.status != "firing":
+        return {"ack": "ignored_resolved"}
+
+    bg.add_task(_handle, payload.model_dump())
+    return {"ack": "queued", "alert_count": len(payload.alerts)}
+
+
+_CONFIDENCE_COLOR = {
+    "high": "#22c55e",    # green
+    "medium": "#eab308",  # yellow
+    "low": "#ef4444",     # red
+}
+
+_ASCII_LOGO = """
+  ██████╗ ██████╗  █████╗
+ ██╔═══██╗██╔══██╗██╔══██╗
+ ██║   ██║██████╔╝███████║
+ ██║   ██║██╔══██╗██╔══██║
+ ╚██████╔╝██║  ██║██║  ██║
+  ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝
+  autonomous on-call agent"""
+
+_BASE_STYLE = """
+    body {
+        background: #0f0f0f;
+        color: #d4d4d4;
+        font-family: 'Courier New', Courier, monospace;
+        margin: 0;
+        padding: 24px 32px;
+        line-height: 1.6;
+    }
+    a { color: #60a5fa; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    h1 { color: #f5f5f5; font-size: 1.4rem; margin-bottom: 1.5rem; border-bottom: 1px solid #333; padding-bottom: 0.5rem; }
+    h2 { color: #a3a3a3; font-size: 1rem; margin: 1.6rem 0 0.5rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    .badge {
+        display: inline-block;
+        padding: 2px 10px;
+        border-radius: 4px;
+        font-size: 0.75rem;
+        font-weight: bold;
+        color: #0f0f0f;
+    }
+    .card {
+        background: #1a1a1a;
+        border: 1px solid #2a2a2a;
+        border-radius: 6px;
+        padding: 16px 20px;
+        margin-bottom: 12px;
+    }
+    pre {
+        background: #111;
+        border: 1px solid #2a2a2a;
+        border-radius: 4px;
+        padding: 12px;
+        overflow-x: auto;
+        white-space: pre-wrap;
+        word-break: break-all;
+        font-size: 0.85rem;
+        color: #a3e635;
+        margin: 0;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    th { text-align: left; color: #737373; font-weight: normal; padding: 6px 12px; border-bottom: 1px solid #2a2a2a; }
+    td { padding: 10px 12px; border-bottom: 1px solid #1f1f1f; vertical-align: top; }
+    tr:hover td { background: #1e1e1e; }
+    .ts { color: #737373; font-size: 0.85rem; }
+    .cause { max-width: 560px; }
+    ul { margin: 0.4rem 0 0 1.2rem; padding: 0; }
+    li { margin-bottom: 0.3rem; }
+    .back { margin-bottom: 1.2rem; display: inline-block; font-size: 0.85rem; }
+    .label { color: #737373; font-size: 0.8rem; margin-bottom: 2px; }
+    .logo {
+        color: #6366f1;
+        font-size: 0.75rem;
+        line-height: 1.2;
+        white-space: pre;
+        margin-bottom: 1.5rem;
+        display: block;
+    }
+    .toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.2rem; border-bottom: 1px solid #333; padding-bottom: 0.8rem; }
+    .toolbar h1 { margin: 0; border: none; padding: 0; }
+    .btn-clear {
+        background: transparent;
+        border: 1px solid #7f1d1d;
+        color: #ef4444;
+        padding: 4px 14px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-family: inherit;
+        font-size: 0.8rem;
+        letter-spacing: 0.05em;
+    }
+    .btn-clear:hover { background: #7f1d1d22; }
+"""
+
+
+def _confidence_badge(confidence: str) -> str:
+    color = _CONFIDENCE_COLOR.get(confidence.lower(), "#737373")
+    return f'<span class="badge" style="background:{color}">{confidence.upper()}</span>'
+
+
+def _escape(text: str) -> str:
+    return (
+        text.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace('"', "&quot;")
+    )
+
+
+def _alert_name(data: dict) -> str:
+    try:
+        return data["alert"]["alerts"][0]["labels"].get(
+            "alertname",
+            data["alert"].get("groupLabels", {}).get("alertname", "Unknown"),
+        )
+    except (KeyError, IndexError):
+        return "Unknown"
+
+
+@app.get("/reports", response_class=HTMLResponse)
+async def list_reports() -> HTMLResponse:
+    reports_dir = Path(settings.reports_dir)
+    files = sorted(reports_dir.glob("*.json"), reverse=True)
+
+    rows = []
+    for f in files:
+        try:
+            data = json.loads(f.read_text())
+        except Exception:
+            continue
+        ts = data.get("timestamp", "")
+        alert_name = _alert_name(data)
+        report = data.get("report", {})
+        confidence = report.get("confidence", "")
+        cause = _escape(report.get("probable_cause", ""))
+        rows.append(
+            f"""<tr>
+              <td class="ts">{_escape(ts)}</td>
+              <td><a href="/reports/{_escape(f.name)}">{_escape(alert_name)}</a></td>
+              <td>{_confidence_badge(confidence)}</td>
+              <td class="cause">{cause}</td>
+            </tr>"""
+        )
+
+    rows_html = "\n".join(rows) if rows else '<tr><td colspan="4" style="color:#555;padding:20px">No reports found.</td></tr>'
+
+    count = len(rows)
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Ora — Reports</title>
+<style>{_BASE_STYLE}</style>
+</head>
+<body>
+<span class="logo">{_ASCII_LOGO}</span>
+<div class="toolbar">
+  <h1>Triage Reports <span style="color:#555;font-size:0.9rem">({count})</span></h1>
+  <form method="post" action="/reports/clear" onsubmit="return confirm('Delete all {count} report(s)?')">
+    <button class="btn-clear" type="submit">[ CLEAR ALL ]</button>
+  </form>
+</div>
+<table>
+  <thead><tr>
+    <th>Timestamp</th><th>Alert</th><th>Confidence</th><th>Probable Cause</th>
+  </tr></thead>
+  <tbody>{rows_html}</tbody>
+</table>
+</body></html>"""
+    return HTMLResponse(content=html)
+
+
+@app.post("/reports/clear")
+async def clear_reports():
+    reports_dir = Path(settings.reports_dir)
+    deleted = 0
+    for f in reports_dir.glob("*.json"):
+        f.unlink()
+        deleted += 1
+    log.info("cleared %d report(s)", deleted)
+    return RedirectResponse(url="/reports", status_code=303)
+
+
+@app.get("/reports/{filename}", response_class=HTMLResponse)
+async def get_report(filename: str) -> HTMLResponse:
+    # Prevent path traversal
+    if "/" in filename or "\\" in filename or filename.startswith("."):
+        raise HTTPException(status_code=400, detail="Invalid filename")
+
+    reports_dir = Path(settings.reports_dir)
+    path = reports_dir / filename
+    if not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="Report not found")
+
+    try:
+        data = json.loads(path.read_text())
+    except Exception:
+        raise HTTPException(status_code=500, detail="Failed to parse report")
+
+    ts = _escape(data.get("timestamp", ""))
+    alert_name = _escape(_alert_name(data))
+    report = data.get("report", {})
+    confidence = report.get("confidence", "")
+    cause = _escape(report.get("probable_cause", ""))
+
+    # Evidence
+    evidence_items = []
+    for ev in report.get("evidence", []):
+        obs = _escape(ev.get("observation", ""))
+        src = _escape(ev.get("source", ""))
+        det = _escape(ev.get("details", ""))
+        evidence_items.append(f"""<div class="card">
+      <div class="label">Source: {src}</div>
+      <strong>{obs}</strong>
+      {"<p style='margin:0.5rem 0 0;color:#a3a3a3'>" + det + "</p>" if det else ""}
+    </div>""")
+
+    # Key log lines
+    log_blocks = []
+    for entry in report.get("key_log_lines", []):
+        src = _escape(entry.get("source", ""))
+        lines = _escape(entry.get("lines", ""))
+        log_blocks.append(f"""<div class="card">
+      <div class="label" style="margin-bottom:6px">{src}</div>
+      <pre>{lines}</pre>
+    </div>""")
+
+    # Suggested actions
+    actions = "".join(
+        f"<li>{_escape(a)}</li>" for a in report.get("suggested_actions", [])
+    )
+
+    # Recent changes
+    changes = "".join(
+        f"<li>{_escape(c)}</li>" for c in report.get("recent_changes_in_blast_radius", [])
+    )
+
+    # Runbook references — link path part to GitHub
+    _RUNBOOK_BASE = "https://github.com/HerodotusDev/emergency-rescue/blob/main/runbooks"
+
+    def _runbook_item(ref: str) -> str:
+        # ref format: "k8s/deployment-down — Step 4b (...)"
+        path_part = ref.split(" —")[0].strip()
+        label = _escape(ref)
+        url = f"{_RUNBOOK_BASE}/{path_part}.md"
+        return f'<li><a href="{url}" target="_blank">{label}</a></li>'
+
+    runbooks = "".join(_runbook_item(r) for r in report.get("runbook_references", []))
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Ora — {alert_name}</title>
+<style>{_BASE_STYLE}</style>
+</head>
+<body>
+<a class="back" href="/reports">← All reports</a>
+<h1>{alert_name}</h1>
+<div style="margin-bottom:1rem">
+  <span class="ts">{ts}</span>&nbsp;&nbsp;{_confidence_badge(confidence)}
+</div>
+
+<h2>Probable Cause</h2>
+<div class="card">{cause}</div>
+
+{"<h2>Suggested Actions</h2><ul>" + actions + "</ul>" if actions else ""}
+
+{"<h2>Runbook References</h2><ul>" + runbooks + "</ul>" if runbooks else ""}
+
+{"<h2>Evidence</h2>" + chr(10).join(evidence_items) if evidence_items else ""}
+
+{"<h2>Recent Changes in Blast Radius</h2><ul>" + changes + "</ul>" if changes else ""}
+
+{"<h2>Key Log Lines</h2>" + chr(10).join(log_blocks) if log_blocks else ""}
+</body></html>"""
+    return HTMLResponse(content=html)
+
+
+def _handle(payload: dict) -> None:
+    try:
+        report = run_triage(payload)
+        save_report(payload, report)
+        post_to_slack(payload, report)
+    except Exception:
+        log.exception("ora pipeline failed")
+
+
+def main():
+    logging.basicConfig(level=logging.INFO)
+    uvicorn.run("ora.server:app", host="0.0.0.0", port=8080, reload=False)

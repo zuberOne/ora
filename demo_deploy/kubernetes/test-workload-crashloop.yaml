@@ -1,0 +1,66 @@
+---
+# A deployment whose pods start, print a fatal error, and exit 1 — CrashLoopBackOff
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crash-worker
+  namespace: ora-test
+  labels:
+    app: crash-worker
+    test: ora
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: crash-worker
+  template:
+    metadata:
+      labels:
+        app: crash-worker
+    spec:
+      containers:
+        - name: worker
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              echo "[$(date -u +%FT%TZ)] INFO  crash-worker starting"
+              echo "[$(date -u +%FT%TZ)] INFO  loading config from /etc/worker/config.yaml"
+              echo "[$(date -u +%FT%TZ)] ERROR config file not found: /etc/worker/config.yaml"
+              echo "[$(date -u +%FT%TZ)] FATAL worker initialization failed: missing required config"
+              exit 1
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ora-test-crashloop-alerts
+  namespace: ora-test
+  labels:
+    release: kube-prom
+spec:
+  groups:
+    - name: ora-test-crashloop
+      interval: 15s
+      rules:
+        - alert: CrashWorkerCrashLooping
+          expr: |
+            kube_pod_container_status_restarts_total{
+              namespace="ora-test", container="worker",
+              pod=~"crash-worker-.*"
+            } > 3
+          for: 30s
+          labels:
+            severity: page
+            namespace: ora-test
+            service: crash-worker
+          annotations:
+            summary: "crash-worker pods are crash-looping"
+            description: >
+              Pods in deployment crash-worker (namespace ora-test) have restarted
+              more than 3 times. Container exits with code 1 on startup.
+              Check logs for the root cause.

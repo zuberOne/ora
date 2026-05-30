@@ -1,0 +1,172 @@
+{
+  "timestamp": "2026-05-30T12:48:42.888681+00:00",
+  "alert": {
+    "receiver": "ora",
+    "status": "firing",
+    "alerts": [
+      {
+        "status": "resolved",
+        "labels": {
+          "alertname": "CrashWorkerCrashLooping",
+          "container": "worker",
+          "endpoint": "http",
+          "instance": "10.244.0.77:8080",
+          "job": "kube-state-metrics",
+          "namespace": "ora-test",
+          "pod": "crash-worker-749fd6db49-2lwfb",
+          "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+          "service": "crash-worker",
+          "severity": "page",
+          "uid": "b1eb216d-a318-4839-881b-d317b95c64a6"
+        },
+        "annotations": {
+          "description": "Pods in deployment crash-worker (namespace ora-test) have restarted more than 3 times. Container exits with code 1 on startup. Check logs for the root cause.\n",
+          "summary": "crash-worker pods are crash-looping"
+        },
+        "startsAt": "2026-05-30T11:18:17.389Z",
+        "endsAt": "2026-05-30T12:34:17.389Z",
+        "generatorURL": "http://kube-prom-kube-prometheus-prometheus.monitoring:9090/graph?g0.expr=kube_pod_container_status_restarts_total%7Bcontainer%3D%22worker%22%2Cnamespace%3D%22ora-test%22%2Cpod%3D~%22crash-worker-.%2A%22%7D+%3E+3&g0.tab=1",
+        "fingerprint": "fed9cc5adb288d4f"
+      },
+      {
+        "status": "resolved",
+        "labels": {
+          "alertname": "CrashWorkerCrashLooping",
+          "container": "worker",
+          "endpoint": "http",
+          "instance": "10.244.0.77:8080",
+          "job": "kube-state-metrics",
+          "namespace": "ora-test",
+          "pod": "crash-worker-749fd6db49-2tgzh",
+          "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+          "service": "crash-worker",
+          "severity": "page",
+          "uid": "68eeaf5d-bddd-4aa7-a38a-cebdadad3845"
+        },
+        "annotations": {
+          "description": "Pods in deployment crash-worker (namespace ora-test) have restarted more than 3 times. Container exits with code 1 on startup. Check logs for the root cause.\n",
+          "summary": "crash-worker pods are crash-looping"
+        },
+        "startsAt": "2026-05-30T11:18:17.389Z",
+        "endsAt": "2026-05-30T12:34:17.389Z",
+        "generatorURL": "http://kube-prom-kube-prometheus-prometheus.monitoring:9090/graph?g0.expr=kube_pod_container_status_restarts_total%7Bcontainer%3D%22worker%22%2Cnamespace%3D%22ora-test%22%2Cpod%3D~%22crash-worker-.%2A%22%7D+%3E+3&g0.tab=1",
+        "fingerprint": "a7063282cae68b2f"
+      },
+      {
+        "status": "firing",
+        "labels": {
+          "alertname": "CrashWorkerCrashLooping",
+          "container": "worker",
+          "endpoint": "http",
+          "instance": "10.244.0.77:8080",
+          "job": "kube-state-metrics",
+          "namespace": "ora-test",
+          "pod": "crash-worker-749fd6db49-kstfb",
+          "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+          "service": "crash-worker",
+          "severity": "page",
+          "uid": "6cd26458-228d-4b4c-9340-98e976e967a0"
+        },
+        "annotations": {
+          "description": "Pods in deployment crash-worker (namespace ora-test) have restarted more than 3 times. Container exits with code 1 on startup. Check logs for the root cause.\n",
+          "summary": "crash-worker pods are crash-looping"
+        },
+        "startsAt": "2026-05-30T12:36:17.389Z",
+        "endsAt": "0001-01-01T00:00:00Z",
+        "generatorURL": "http://kube-prom-kube-prometheus-prometheus.monitoring:9090/graph?g0.expr=kube_pod_container_status_restarts_total%7Bcontainer%3D%22worker%22%2Cnamespace%3D%22ora-test%22%2Cpod%3D~%22crash-worker-.%2A%22%7D+%3E+3&g0.tab=1",
+        "fingerprint": "d568df0b4d45ae01"
+      },
+      {
+        "status": "firing",
+        "labels": {
+          "alertname": "CrashWorkerCrashLooping",
+          "container": "worker",
+          "endpoint": "http",
+          "instance": "10.244.0.77:8080",
+          "job": "kube-state-metrics",
+          "namespace": "ora-test",
+          "pod": "crash-worker-749fd6db49-m448z",
+          "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+          "service": "crash-worker",
+          "severity": "page",
+          "uid": "19fdde6e-65fc-4b66-934b-02bf7dcdb163"
+        },
+        "annotations": {
+          "description": "Pods in deployment crash-worker (namespace ora-test) have restarted more than 3 times. Container exits with code 1 on startup. Check logs for the root cause.\n",
+          "summary": "crash-worker pods are crash-looping"
+        },
+        "startsAt": "2026-05-30T12:36:17.389Z",
+        "endsAt": "0001-01-01T00:00:00Z",
+        "generatorURL": "http://kube-prom-kube-prometheus-prometheus.monitoring:9090/graph?g0.expr=kube_pod_container_status_restarts_total%7Bcontainer%3D%22worker%22%2Cnamespace%3D%22ora-test%22%2Cpod%3D~%22crash-worker-.%2A%22%7D+%3E+3&g0.tab=1",
+        "fingerprint": "565d5ff2a2f0f35f"
+      }
+    ],
+    "groupLabels": {
+      "alertname": "CrashWorkerCrashLooping",
+      "namespace": "ora-test"
+    },
+    "commonLabels": {
+      "alertname": "CrashWorkerCrashLooping",
+      "container": "worker",
+      "endpoint": "http",
+      "instance": "10.244.0.77:8080",
+      "job": "kube-state-metrics",
+      "namespace": "ora-test",
+      "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+      "service": "crash-worker",
+      "severity": "page"
+    },
+    "commonAnnotations": {
+      "description": "Pods in deployment crash-worker (namespace ora-test) have restarted more than 3 times. Container exits with code 1 on startup. Check logs for the root cause.\n",
+      "summary": "crash-worker pods are crash-looping"
+    },
+    "externalURL": "http://kube-prom-kube-prometheus-alertmanager.monitoring:9093",
+    "version": "4",
+    "groupKey": "{}/{severity=\"page\"}:{alertname=\"CrashWorkerCrashLooping\", namespace=\"ora-test\"}",
+    "truncatedAlerts": 0
+  },
+  "report": {
+    "probable_cause": "crash-worker pods exit 1 on startup because the container looks for /etc/worker/config.yaml which is never mounted \u2014 the deployment spec has no config volume/configMap, so initialization fails on missing required config (this is a synthetic busybox test workload in the ora-test namespace).",
+    "confidence": "high",
+    "evidence": [
+      {
+        "observation": "Both crash-worker pods are in CrashLoopBackOff with 7 restarts, container 'worker' exits code 1 / reason Error on startup",
+        "source": "kubectl_get pod (ora-test)",
+        "details": "crash-worker-749fd6db49-kstfb & -m448z: state.waiting reason=CrashLoopBackOff, lastState.terminated exitCode=1 reason=Error, restartCount=7, image busybox:1.36"
+      },
+      {
+        "observation": "App logs show it fails because the config file is absent",
+        "source": "kubectl_logs crash-worker-749fd6db49-kstfb",
+        "details": "'ERROR config file not found: /etc/worker/config.yaml' followed by 'FATAL worker initialization failed: missing required config'"
+      },
+      {
+        "observation": "Deployment template hard-codes the failure and mounts no config volume",
+        "source": "kubectl_describe deployment/crash-worker",
+        "details": "Container command is a busybox sh script that echoes the config-not-found/FATAL lines then runs 'exit 1'. Volumes: <none>, Mounts: <none>, Environment: <none>. Labels include test=ora, revision 1 only."
+      },
+      {
+        "observation": "No rolling update / new revision \u2014 failure is intrinsic, not a regression",
+        "source": "kubectl_describe deployment/crash-worker",
+        "details": "deployment.kubernetes.io/revision: 1; OldReplicaSets: <none>. Events only show scale up/down of the single replicaset over the last 8h, no image or config change."
+      }
+    ],
+    "recent_changes_in_blast_radius": [
+      "None \u2014 deployment is on revision 1 with no new replicaset; failure is built into the pod spec, not a recent deploy"
+    ],
+    "suggested_actions": [
+      "1. Confirm whether crash-worker in ora-test is an intentional synthetic/test workload (labels test=ora, image busybox, command literally runs 'exit 1'). If so, silence/delete it rather than paging.",
+      "2. If it is meant to be real: add the missing config \u2014 create the ConfigMap and mount it at /etc/worker/config.yaml in the deployment spec (currently Volumes: <none>).",
+      "3. Verify pods reach Running/Ready after the config is mounted: kubectl -n ora-test rollout status deploy/crash-worker.",
+      "4. Tune the alert so non-prod/test namespaces (ora-test) don't fire severity=page."
+    ],
+    "runbook_references": [
+      "k8s/deployment-down \u2014 Step 4c CrashLoopBackOff (missing config / 'config not found' pattern)"
+    ],
+    "key_log_lines": [
+      {
+        "source": "crash-worker-749fd6db49-kstfb / ora-test / worker",
+        "lines": "[2026-05-30T12:45:21Z] INFO  crash-worker starting\n[2026-05-30T12:45:21Z] INFO  loading config from /etc/worker/config.yaml\n[2026-05-30T12:45:21Z] ERROR config file not found: /etc/worker/config.yaml\n[2026-05-30T12:45:21Z] FATAL worker initialization failed: missing required config"
+      }
+    ]
+  }
+}

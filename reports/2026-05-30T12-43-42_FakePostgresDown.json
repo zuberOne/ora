@@ -1,0 +1,104 @@
+{
+  "timestamp": "2026-05-30T12:43:42.148757+00:00",
+  "alert": {
+    "receiver": "ora",
+    "status": "firing",
+    "alerts": [
+      {
+        "status": "firing",
+        "labels": {
+          "alertname": "FakePostgresDown",
+          "container": "kube-state-metrics",
+          "deployment": "fake-postgres",
+          "endpoint": "http",
+          "instance": "10.244.0.77:8080",
+          "job": "kube-state-metrics",
+          "namespace": "ora-test",
+          "pod": "kube-prom-kube-state-metrics-64898bb6f4-jlvzt",
+          "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+          "service": "fake-postgres",
+          "severity": "page",
+          "tier": "database"
+        },
+        "annotations": {
+          "description": "The fake-postgres deployment in ora-test has had 0 ready replicas for more than 30 seconds. Downstream services depending on this database may be affected.\n",
+          "summary": "fake-postgres has 0 ready replicas"
+        },
+        "startsAt": "2026-05-30T11:18:11.839Z",
+        "endsAt": "0001-01-01T00:00:00Z",
+        "generatorURL": "http://kube-prom-kube-prometheus-prometheus.monitoring:9090/graph?g0.expr=kube_deployment_status_replicas_ready%7Bdeployment%3D%22fake-postgres%22%2Cnamespace%3D%22ora-test%22%7D+%3D%3D+0&g0.tab=1",
+        "fingerprint": "9ed8ed5f6645dce5"
+      }
+    ],
+    "groupLabels": {
+      "alertname": "FakePostgresDown",
+      "namespace": "ora-test"
+    },
+    "commonLabels": {
+      "alertname": "FakePostgresDown",
+      "container": "kube-state-metrics",
+      "deployment": "fake-postgres",
+      "endpoint": "http",
+      "instance": "10.244.0.77:8080",
+      "job": "kube-state-metrics",
+      "namespace": "ora-test",
+      "pod": "kube-prom-kube-state-metrics-64898bb6f4-jlvzt",
+      "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+      "service": "fake-postgres",
+      "severity": "page",
+      "tier": "database"
+    },
+    "commonAnnotations": {
+      "description": "The fake-postgres deployment in ora-test has had 0 ready replicas for more than 30 seconds. Downstream services depending on this database may be affected.\n",
+      "summary": "fake-postgres has 0 ready replicas"
+    },
+    "externalURL": "http://kube-prom-kube-prometheus-alertmanager.monitoring:9093",
+    "version": "4",
+    "groupKey": "{}/{severity=\"page\"}:{alertname=\"FakePostgresDown\", namespace=\"ora-test\"}",
+    "truncatedAlerts": 0
+  },
+  "report": {
+    "probable_cause": "The fake-postgres deployment in ora-test is a synthetic test workload (busybox) whose container command deliberately prints fake PostgreSQL FATAL messages and `exit 1`, causing a permanent CrashLoopBackOff and 0 ready replicas. This is not a real PostgreSQL outage \u2014 the real cluster lives in the `psql` namespace under the Zalando operator.",
+    "confidence": "high",
+    "evidence": [
+      {
+        "observation": "Alert metric confirms 0 ready replicas",
+        "source": "query_prometheus",
+        "details": "kube_deployment_status_replicas_ready{deployment=\"fake-postgres\",namespace=\"ora-test\"} = 0"
+      },
+      {
+        "observation": "Pod is in CrashLoopBackOff with 6 restarts running image busybox:1.36, not a real postgres image",
+        "source": "kubectl_get pod",
+        "details": "containerStatuses postgres: state=CrashLoopBackOff, lastState terminated exitCode=1, image=busybox:1.36"
+      },
+      {
+        "observation": "Deployment container command is a hardcoded script that echoes fake FATAL lines then exits 1",
+        "source": "kubectl_describe deployment",
+        "details": "Command: sh -c 'echo ...starting PostgreSQL 15.4; echo ...FATAL wrong ownership; echo ...PGDATA not empty; exit 1'. Labels include test=ora. No volumes, no env, no real postgres."
+      },
+      {
+        "observation": "Deployment labeled as test workload",
+        "source": "kubectl_describe deployment",
+        "details": "Labels: app=fake-postgres, test=ora; namespace ora-test (Ora self-test namespace)"
+      }
+    ],
+    "recent_changes_in_blast_radius": [
+      "No real deploys/commits implicated \u2014 this is a static synthetic test deployment created 2026-05-30 05:58 in ora-test"
+    ],
+    "suggested_actions": [
+      "1. Treat as a synthetic/test alert \u2014 no production impact. The 'postgres' container is busybox printing canned errors and exit 1 by design.",
+      "2. If this is leftover test scaffolding, scale down or delete the fake-postgres deployment in ora-test, or silence the FakePostgresDown alert.",
+      "3. If a real PostgreSQL page is expected, verify the actual cluster: kubectl -n psql get postgresql / get pods -l application=spilo (per runbook). The real DB is unaffected by this alert.",
+      "4. Add a namespace/label exclusion so ora-test synthetic workloads don't page with severity=page."
+    ],
+    "runbook_references": [
+      "k8s/postgresql-down \u2014 note: targets the real psql namespace (Zalando operator); does not apply to the ora-test fake-postgres synthetic deployment"
+    ],
+    "key_log_lines": [
+      {
+        "source": "fake-postgres-5c7bc496db-znhjb / ora-test / postgres",
+        "lines": "[2026-05-30T12:39:25Z] LOG   starting PostgreSQL 15.4\n[2026-05-30T12:39:25Z] FATAL data directory \"/var/lib/postgresql/data\" has wrong ownership\n[2026-05-30T12:39:25Z] FATAL pre-existing PGDATA directory is not empty; refusing to initialize"
+      }
+    ]
+  }
+}

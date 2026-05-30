@@ -1,0 +1,152 @@
+{
+  "timestamp": "2026-05-30T12:43:48.052758+00:00",
+  "alert": {
+    "receiver": "ora",
+    "status": "firing",
+    "alerts": [
+      {
+        "status": "resolved",
+        "labels": {
+          "alertname": "FakeAppCrashLooping",
+          "container": "app",
+          "endpoint": "http",
+          "instance": "10.244.0.77:8080",
+          "job": "kube-state-metrics",
+          "namespace": "ora-test",
+          "pod": "fake-app-67657d9d4c-8szgl",
+          "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+          "service": "fake-app",
+          "severity": "page",
+          "tier": "application",
+          "uid": "143d8574-662b-472f-8929-e610c2b066a2"
+        },
+        "annotations": {
+          "description": "Pods in deployment fake-app (namespace ora-test) have restarted more than 3 times. The app may be failing to connect to its database dependency.\n",
+          "summary": "fake-app pods are crash-looping"
+        },
+        "startsAt": "2026-05-30T11:18:11.839Z",
+        "endsAt": "2026-05-30T12:34:11.839Z",
+        "generatorURL": "http://kube-prom-kube-prometheus-prometheus.monitoring:9090/graph?g0.expr=kube_pod_container_status_restarts_total%7Bcontainer%3D%22app%22%2Cnamespace%3D%22ora-test%22%2Cpod%3D~%22fake-app-.%2A%22%7D+%3E+3&g0.tab=1",
+        "fingerprint": "4a3be9c0090293bf"
+      },
+      {
+        "status": "firing",
+        "labels": {
+          "alertname": "FakeAppCrashLooping",
+          "container": "app",
+          "endpoint": "http",
+          "instance": "10.244.0.77:8080",
+          "job": "kube-state-metrics",
+          "namespace": "ora-test",
+          "pod": "fake-app-67657d9d4c-cgjvc",
+          "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+          "service": "fake-app",
+          "severity": "page",
+          "tier": "application",
+          "uid": "f8f02710-5da7-4594-91e9-4b08ba94bec2"
+        },
+        "annotations": {
+          "description": "Pods in deployment fake-app (namespace ora-test) have restarted more than 3 times. The app may be failing to connect to its database dependency.\n",
+          "summary": "fake-app pods are crash-looping"
+        },
+        "startsAt": "2026-05-30T12:36:11.839Z",
+        "endsAt": "0001-01-01T00:00:00Z",
+        "generatorURL": "http://kube-prom-kube-prometheus-prometheus.monitoring:9090/graph?g0.expr=kube_pod_container_status_restarts_total%7Bcontainer%3D%22app%22%2Cnamespace%3D%22ora-test%22%2Cpod%3D~%22fake-app-.%2A%22%7D+%3E+3&g0.tab=1",
+        "fingerprint": "bac0b9f6242ec77e"
+      },
+      {
+        "status": "resolved",
+        "labels": {
+          "alertname": "FakeAppCrashLooping",
+          "container": "app",
+          "endpoint": "http",
+          "instance": "10.244.0.77:8080",
+          "job": "kube-state-metrics",
+          "namespace": "ora-test",
+          "pod": "fake-app-67657d9d4c-wfdbh",
+          "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+          "service": "fake-app",
+          "severity": "page",
+          "tier": "application",
+          "uid": "ff8a38cc-b43d-4007-b3ac-b3680ed7f406"
+        },
+        "annotations": {
+          "description": "Pods in deployment fake-app (namespace ora-test) have restarted more than 3 times. The app may be failing to connect to its database dependency.\n",
+          "summary": "fake-app pods are crash-looping"
+        },
+        "startsAt": "2026-05-30T11:18:11.839Z",
+        "endsAt": "2026-05-30T12:34:11.839Z",
+        "generatorURL": "http://kube-prom-kube-prometheus-prometheus.monitoring:9090/graph?g0.expr=kube_pod_container_status_restarts_total%7Bcontainer%3D%22app%22%2Cnamespace%3D%22ora-test%22%2Cpod%3D~%22fake-app-.%2A%22%7D+%3E+3&g0.tab=1",
+        "fingerprint": "5a637e2a8d473b71"
+      }
+    ],
+    "groupLabels": {
+      "alertname": "FakeAppCrashLooping",
+      "namespace": "ora-test"
+    },
+    "commonLabels": {
+      "alertname": "FakeAppCrashLooping",
+      "container": "app",
+      "endpoint": "http",
+      "instance": "10.244.0.77:8080",
+      "job": "kube-state-metrics",
+      "namespace": "ora-test",
+      "prometheus": "monitoring/kube-prom-kube-prometheus-prometheus",
+      "service": "fake-app",
+      "severity": "page",
+      "tier": "application"
+    },
+    "commonAnnotations": {
+      "description": "Pods in deployment fake-app (namespace ora-test) have restarted more than 3 times. The app may be failing to connect to its database dependency.\n",
+      "summary": "fake-app pods are crash-looping"
+    },
+    "externalURL": "http://kube-prom-kube-prometheus-alertmanager.monitoring:9093",
+    "version": "4",
+    "groupKey": "{}/{severity=\"page\"}:{alertname=\"FakeAppCrashLooping\", namespace=\"ora-test\"}",
+    "truncatedAlerts": 0
+  },
+  "report": {
+    "probable_cause": "fake-app crash-loops because its database dependency `fake-postgres` (service exists in ora-test but has no running backing pods/endpoints) is unreachable \u2014 the app exits 1 after 3 failed connect attempts to fake-postgres:5432.",
+    "confidence": "high",
+    "evidence": [
+      {
+        "observation": "fake-app pod in CrashLoopBackOff with 6 restarts, last container terminated exitCode 1",
+        "source": "kubectl_get pod (ora-test)",
+        "details": "fake-app-67657d9d4c-cgjvc: state.waiting reason=CrashLoopBackOff, restartCount=6, lastState.terminated exitCode=1 reason=Error; image busybox:1.36"
+      },
+      {
+        "observation": "App logs show repeated connection-refused to postgres then fatal shutdown",
+        "source": "kubectl_logs fake-app/app",
+        "details": "3 attempts to fake-postgres:5432 all 'connection refused', then 'FATAL database unavailable after 3 retries \u2014 shutting down'"
+      },
+      {
+        "observation": "fake-postgres Service exists but has no backing pods/endpoints",
+        "source": "kubectl_get service + pod (ora-test)",
+        "details": "Service fake-postgres present (loadBalancer empty, no endpoints). Pod list in ora-test contains only fake-app, broken-worker, crash-worker \u2014 no postgres pod is running, so connections are refused."
+      },
+      {
+        "observation": "Deployment is a synthetic test workload",
+        "source": "kubectl_describe deployment fake-app",
+        "details": "Container command is a hardcoded busybox sh script that echoes the postgres errors and exit 1; labels include test=ora, namespace ora-test. This is a test/demo crash scenario, not real proving infra."
+      }
+    ],
+    "recent_changes_in_blast_radius": [
+      "No deploys/commits inspected; deployment revision 1, ora-test is a synthetic test namespace (labels test=ora). Sibling test workloads broken-worker (ImagePullBackOff) and crash-worker (missing config) are also intentionally failing."
+    ],
+    "suggested_actions": [
+      "1. Confirm whether fake-postgres is supposed to be running \u2014 there is no postgres pod/deployment in ora-test, only an endpoint-less Service. Deploy/scale up the fake-postgres backend.",
+      "2. Once fake-postgres has ready endpoints on :5432, fake-app will connect on next restart; verify with kubectl get pods -n ora-test.",
+      "3. Since ora-test is a synthetic test namespace (test=ora) with deliberately broken workloads, consider silencing/scoping the FakeAppCrashLooping page if this is expected test noise.",
+      "4. Optionally make fake-app resilient: increase retry count/backoff or use an init-container readiness gate on the DB."
+    ],
+    "runbook_references": [
+      "k8s/deployment-down \u2014 Step 4c CrashLoopBackOff (dependency not reachable: psql)"
+    ],
+    "key_log_lines": [
+      {
+        "source": "fake-app-67657d9d4c-cgjvc / ora-test / app",
+        "lines": "[2026-05-30T12:39:43Z] ERROR dial tcp: connect to fake-postgres:5432: connection refused\n[2026-05-30T12:39:44Z] ERROR dial tcp: connect to fake-postgres:5432: connection refused\n[2026-05-30T12:39:45Z] ERROR dial tcp: connect to fake-postgres:5432: connection refused\n[2026-05-30T12:39:45Z] FATAL database unavailable after 3 retries \u2014 shutting down"
+      }
+    ]
+  }
+}
