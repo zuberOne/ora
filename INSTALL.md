@@ -10,50 +10,95 @@
 
 ---
 
-## 1. Start minikube
+## Quick setup (recommended)
+
+```bash
+minikube start --cpus 4 --memory 8192 --driver docker
+git clone https://github.com/zuberOne/ora.git && cd ora
+
+# optional: pass a GitHub PAT to add private repo credentials to ArgoCD
+GH_PAT=ghp_... ./setup.sh
+```
+
+`setup.sh` installs ArgoCD, deploys the full monitoring stack (Prometheus +
+Alertmanager + Loki + Promtail) and demo scenarios, generates an ArgoCD API
+token, and writes `ORA_PROMETHEUS_URL`, `ORA_LOKI_URL`, and `ORA_ARGOCD_TOKEN`
+into `.env` automatically.
+
+After it finishes, add your Anthropic API key:
+
+```bash
+echo "ORA_ANTHROPIC_API_KEY=sk-ant-..." >> .env
+source .venv/bin/activate
+python -m ora.server
+```
+
+Test it:
+
+```bash
+python scripts/test_run.py --crashloop
+open http://localhost:8080/reports
+```
+
+**Access URLs:**
+
+| Service | URL |
+|---|---|
+| Ora reports UI | `http://localhost:8080/reports` |
+| Prometheus | `http://$(minikube ip):30090` |
+| Loki | `http://$(minikube ip):30300` |
+| ArgoCD UI | `https://localhost:44380` |
+
+---
+
+## Manual setup (step by step)
+
+### 1. Start minikube
 
 ```bash
 minikube start --cpus 4 --memory 8192 --driver docker
 ```
 
----
-
-## 2. Install ArgoCD
+### 2. Install ArgoCD
 
 ```bash
 kubectl create namespace argocd
 kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
-kubectl wait --for=condition=available deployment/argocd-server -n argocd --timeout=120s
+kubectl rollout status deployment/argocd-server -n argocd --timeout=180s
 
-# Get the initial admin password
-kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
+# Get initial admin password
+kubectl -n argocd get secret argocd-initial-admin-secret \
+  -o jsonpath="{.data.password}" | base64 -d
 
-# Port-forward the ArgoCD UI
-kubectl port-forward svc/argocd-server -n argocd 8080:443 &
+# Port-forward (use 44380 — Ora runs on 8080)
+kubectl port-forward svc/argocd-server -n argocd 44380:443 &
 
 # Log in
-argocd login localhost:8080 --username admin --password <password> --insecure
+argocd login localhost:44380 --username admin --password <password> --insecure
 ```
 
----
+### 3. Generate ArgoCD API token (for recent_deploys tool)
 
-## 3. Add the repo to ArgoCD (private repo only)
+```bash
+# Enable apiKey on the admin account
+kubectl patch configmap argocd-cm -n argocd \
+  --patch '{"data":{"accounts.admin":"apiKey,login"}}'
+sleep 5
+argocd account generate-token --account admin
+# paste result into .env as ORA_ARGOCD_TOKEN
+```
 
-Skip this step if the repository is public.
+### 4. Add repo credentials (private repo only)
 
 ```bash
 argocd repo add https://github.com/zuberOne/ora.git \
   --username zuberOne --password <GITHUB_PAT>
 ```
 
----
-
-## 4. Deploy the stack
-
-ArgoCD manages all workloads from here. Apply the Applications and watch them sync.
+### 5. Deploy the stack
 
 ```bash
-# Monitoring stack: Prometheus, Alertmanager, Loki, Promtail
+# Monitoring: Prometheus + Alertmanager + Loki + Promtail
 kubectl apply -f demo_deploy/argocd-apps/monitoring.yaml
 
 # NodePort services for local access
@@ -67,43 +112,22 @@ kubectl apply -f demo_deploy/argocd-apps/ora-demo.yaml
 kubectl get applications -n argocd -w
 ```
 
-**Access URLs (after sync):**
-
-| Service | URL |
-|---|---|
-| Prometheus | `http://$(minikube ip):30090` |
-| Loki | `http://$(minikube ip):30300` |
-
----
-
-## 5. Configure and run Ora
+### 6. Configure and run Ora
 
 ```bash
 cp .env.example .env
 # Edit .env — set ORA_ANTHROPIC_API_KEY at minimum
-
 python -m venv .venv && source .venv/bin/activate
 pip install -e .
 python -m ora.server
 ```
 
-The agent webhook listens on `http://localhost:8000`. The report UI is at `http://localhost:8000/reports`.
-
----
-
-## 6. Trigger a demo investigation
-
-```bash
-# Simulate a CrashLoopBackOff alert without waiting for Alertmanager
-python scripts/test_run.py --crashloop
-```
-
-Open `http://localhost:8000/reports` to see the investigation report.
-
 ---
 
 ## Notes
 
-- `repeat_interval: 1h` in the monitoring configuration means Alertmanager will not re-fire the same alert within an hour. Use `test_run.py` for reliable demo runs instead of waiting for live alerts.
-- Set `ORA_KUBECTL_CONTEXT` in `.env` if your kubeconfig context is not named `minikube`.
-- Remediation actions are disabled by default (`ORA_REMEDIATION_ENABLED=false`). Ora operates read-only unless explicitly enabled.
+- `repeat_interval: 1h` means Alertmanager won't re-fire the same alert within
+  an hour. Use `test_run.py` for reliable demo runs.
+- `ORA_KUBECTL_CONTEXT` defaults to `minikube` — change if your context name differs.
+- Remediation is disabled by default (`ORA_REMEDIATION_ENABLED=false`); Ora is
+  read-only unless explicitly enabled.
