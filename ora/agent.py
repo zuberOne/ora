@@ -1,5 +1,6 @@
 import json
 import logging
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -120,6 +121,7 @@ def run_triage(alert_payload: dict) -> tuple[dict, dict]:
         "cache_read_tokens": 0,
         "cache_write_tokens": 0,
     }
+    tool_trace: list[dict] = []
 
     def _accumulate(u: object) -> None:
         usage_totals["input_tokens"] += getattr(u, "input_tokens", 0)
@@ -132,6 +134,7 @@ def run_triage(alert_payload: dict) -> tuple[dict, dict]:
             "iterations": iterations,
             **usage_totals,
             "estimated_cost_usd": _compute_cost(usage_totals),
+            "tool_trace": tool_trace,
         }
 
     messages: list[dict] = [
@@ -205,8 +208,17 @@ def run_triage(alert_payload: dict) -> tuple[dict, dict]:
                 continue
 
             try:
+                t0 = time.perf_counter()
                 result = handler(**block.input)
+                dt_ms = round((time.perf_counter() - t0) * 1000)
+                tool_trace.append({
+                    "tool": block.name,
+                    "ms": dt_ms,
+                    "chars": len(result) if isinstance(result, str) else len(json.dumps(result)),
+                })
             except Exception as e:
+                dt_ms = round((time.perf_counter() - t0) * 1000)
+                tool_trace.append({"tool": block.name, "ms": dt_ms, "chars": 0, "error": True})
                 log.exception("tool %s failed", block.name)
                 tool_results.append({
                     "type": "tool_result",

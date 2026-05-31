@@ -1,10 +1,12 @@
 import json
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, BackgroundTasks, HTTPException
+from fastapi import FastAPI, BackgroundTasks, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
+from pydantic import BaseModel
 
 from ora.agent import run_triage, save_report
 from ora.alertmanager import AlertmanagerWebhook
@@ -13,6 +15,13 @@ from ora.slack import post_to_slack
 
 app = FastAPI(title="Ora", version="0.1.0")
 log = logging.getLogger(__name__)
+
+_dedup_cache: dict[str, datetime] = {}
+
+
+class FeedbackRequest(BaseModel):
+    accurate: bool
+    note: str = ""
 
 
 @app.get("/healthz")
@@ -24,6 +33,19 @@ async def healthz():
 async def webhook(payload: AlertmanagerWebhook, bg: BackgroundTasks):
     if payload.status != "firing":
         return {"ack": "ignored_resolved"}
+
+    fingerprints = [a.fingerprint for a in payload.alerts]
+    now = datetime.now(timezone.utc)
+    window_seconds = settings.dedup_window_minutes * 60
+    if fingerprints and all(
+        fp in _dedup_cache and (now - _dedup_cache[fp]).total_seconds() < window_seconds
+        for fp in fingerprints
+    ):
+        log.debug("deduplicated alert group %s", fingerprints)
+        return {"ack": "deduplicated", "reason": "seen within window"}
+
+    for fp in fingerprints:
+        _dedup_cache[fp] = now
 
     bg.add_task(_handle, payload.model_dump())
     return {"ack": "queued", "alert_count": len(payload.alerts)}
@@ -116,6 +138,34 @@ _BASE_STYLE = """
         letter-spacing: 0.05em;
     }
     .btn-clear:hover { background: #7f1d1d22; }
+    .feedback-btn {
+        background: transparent;
+        border: 1px solid #2a2a2a;
+        color: #d4d4d4;
+        padding: 5px 16px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-family: inherit;
+        font-size: 0.85rem;
+        margin-right: 8px;
+    }
+    .feedback-btn.accurate { border-color: #22c55e; color: #22c55e; }
+    .feedback-btn.accurate:hover { background: #22c55e22; }
+    .feedback-btn.inaccurate { border-color: #ef4444; color: #ef4444; }
+    .feedback-btn.inaccurate:hover { background: #ef444422; }
+    .feedback-note {
+        background: #111;
+        border: 1px solid #2a2a2a;
+        border-radius: 4px;
+        color: #d4d4d4;
+        font-family: inherit;
+        font-size: 0.85rem;
+        padding: 6px 10px;
+        width: 100%;
+        box-sizing: border-box;
+        margin-top: 10px;
+    }
+    .feedback-note:focus { outline: none; border-color: #60a5fa; }
 """
 
 
@@ -160,6 +210,54 @@ def _alert_name(data: dict) -> str:
         return "Unknown"
 
 
+def _feedback_section(filename: str, feedback: dict | None) -> str:
+    """Return the HTML block for the human-feedback section on the detail page."""
+    fname_escaped = _escape(filename)
+    action = f"/reports/{fname_escaped}/feedback"
+
+    if feedback is not None:
+        accurate = feedback.get("accurate")
+        note = _escape(feedback.get("note", ""))
+        at = _escape(feedback.get("at", ""))
+        if accurate is True:
+            verdict_html = '<span style="color:#22c55e;font-size:1.1rem">&#10003; Accurate</span>'
+        else:
+            verdict_html = '<span style="color:#ef4444;font-size:1.1rem">&#10007; Inaccurate</span>'
+        note_html = f'<p style="margin:0.5rem 0 0;color:#a3a3a3">{note}</p>' if note else ""
+        at_html = f'<span class="ts" style="margin-left:1rem">{at}</span>' if at else ""
+        change_form = f"""
+    <div id="feedback-change" style="margin-top:12px;display:none">
+      <form method="post" action="{action}">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <button type="submit" name="accurate" value="true" class="feedback-btn accurate">&#10003; Accurate</button>
+          <button type="submit" name="accurate" value="false" class="feedback-btn inaccurate">&#10007; Inaccurate</button>
+        </div>
+        <input class="feedback-note" type="text" name="note" placeholder="Optional note..." value="{note}">
+      </form>
+    </div>
+    <div id="feedback-recorded" style="margin-top:4px">
+      {verdict_html}{at_html}
+      {note_html}
+      <span style="margin-left:1rem">
+        <a href="#" onclick="document.getElementById('feedback-change').style.display='block';
+                             document.getElementById('feedback-recorded').style.display='none';
+                             return false" style="font-size:0.8rem">Change</a>
+      </span>
+    </div>"""
+        return f'<h2>Was this report accurate?</h2>\n<div class="card">{change_form}</div>'
+
+    # No feedback yet — show the voting form
+    form_html = f"""
+    <form method="post" action="{action}">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <button type="submit" name="accurate" value="true" class="feedback-btn accurate">&#10003; Accurate</button>
+        <button type="submit" name="accurate" value="false" class="feedback-btn inaccurate">&#10007; Inaccurate</button>
+      </div>
+      <input class="feedback-note" type="text" name="note" placeholder="Optional note...">
+    </form>"""
+    return f'<h2>Was this report accurate?</h2>\n<div class="card">{form_html}</div>'
+
+
 @app.get("/reports", response_class=HTMLResponse)
 async def list_reports() -> HTMLResponse:
     reports_dir = Path(settings.reports_dir)
@@ -179,6 +277,13 @@ async def list_reports() -> HTMLResponse:
         cause = _escape(report.get("probable_cause", ""))
         cost_str = f'${meta["estimated_cost_usd"]:.4f}' if meta.get("estimated_cost_usd") is not None else "—"
         iters_str = str(meta.get("iterations", "—"))
+        feedback = data.get("feedback")
+        if feedback is None:
+            verdict_html = '<span style="color:#555">—</span>'
+        elif feedback.get("accurate") is True:
+            verdict_html = '<span style="color:#22c55e" title="Accurate">&#10003;</span>'
+        else:
+            verdict_html = '<span style="color:#ef4444" title="Inaccurate">&#10007;</span>'
         rows.append(
             f"""<tr>
               <td class="ts">{_escape(ts)}</td>
@@ -186,10 +291,11 @@ async def list_reports() -> HTMLResponse:
               <td>{_confidence_badge(confidence)}</td>
               <td class="cause">{cause}</td>
               <td class="ts" style="white-space:nowrap">{iters_str} iter / {cost_str}</td>
+              <td style="text-align:center;font-size:1.1rem">{verdict_html}</td>
             </tr>"""
         )
 
-    rows_html = "\n".join(rows) if rows else '<tr><td colspan="4" style="color:#555;padding:20px">No reports found.</td></tr>'
+    rows_html = "\n".join(rows) if rows else '<tr><td colspan="6" style="color:#555;padding:20px">No reports found.</td></tr>'
 
     count = len(rows)
     html = f"""<!DOCTYPE html>
@@ -207,7 +313,7 @@ async def list_reports() -> HTMLResponse:
 </div>
 <table>
   <thead><tr>
-    <th>Timestamp</th><th>Alert</th><th>Confidence</th><th>Probable Cause</th><th>Cost</th>
+    <th>Timestamp</th><th>Alert</th><th>Confidence</th><th>Probable Cause</th><th>Cost</th><th>Verdict</th>
   </tr></thead>
   <tbody>{rows_html}</tbody>
 </table>
@@ -293,6 +399,32 @@ async def get_report(filename: str) -> HTMLResponse:
 
     runbooks = "".join(_runbook_item(r) for r in report.get("runbook_references", []))
 
+    feedback_html = _feedback_section(filename, data.get("feedback"))
+
+    # Tool trace collapsible block
+    tool_trace_html = ""
+    tool_trace = meta.get("tool_trace")
+    if tool_trace:
+        rows_tt = []
+        for entry in tool_trace:
+            row_style = ' style="color:#ef4444"' if entry.get("error") else ""
+            rows_tt.append(
+                f"<tr{row_style}>"
+                f"<td>{_escape(entry.get('tool', ''))}</td>"
+                f"<td>{entry.get('ms', 0)}</td>"
+                f"<td>{entry.get('chars', 0):,}</td>"
+                f"</tr>"
+            )
+        n = len(tool_trace)
+        tool_trace_html = (
+            f'<details style="margin-bottom:1rem">'
+            f'<summary style="color:#737373;cursor:pointer;font-size:0.85rem">Tool trace ({n} calls)</summary>'
+            f'<table style="margin-top:0.5rem;font-size:0.8rem">'
+            f"<tr><th>Tool</th><th>ms</th><th>chars out</th></tr>"
+            + "".join(rows_tt)
+            + "</table></details>"
+        )
+
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Ora — {alert_name}</title>
@@ -306,6 +438,7 @@ async def get_report(filename: str) -> HTMLResponse:
   {_meta_bar(meta)}
 </div>
 
+{tool_trace_html}
 <h2>Probable Cause</h2>
 <div class="card">{cause}</div>
 
@@ -318,11 +451,57 @@ async def get_report(filename: str) -> HTMLResponse:
 {"<h2>Recent Changes in Blast Radius</h2><ul>" + changes + "</ul>" if changes else ""}
 
 {"<h2>Key Log Lines</h2>" + chr(10).join(log_blocks) if log_blocks else ""}
+
+{feedback_html}
 </body></html>"""
     return HTMLResponse(content=html)
 
 
+@app.post("/reports/{filename}/feedback")
+async def post_feedback(
+    filename: str,
+    accurate: str = Form(...),
+    note: str = Form(""),
+) -> RedirectResponse:
+    # Prevent path traversal
+    if "/" in filename or "\\" in filename or filename.startswith("."):
+        raise HTTPException(status_code=400, detail="Invalid filename")
+
+    body = FeedbackRequest(accurate=accurate.lower() == "true", note=note)
+
+    reports_dir = Path(settings.reports_dir)
+    path = reports_dir / filename
+    if not path.exists() or not path.is_file():
+        raise HTTPException(status_code=404, detail="Report not found")
+
+    try:
+        data = json.loads(path.read_text())
+    except Exception:
+        raise HTTPException(status_code=500, detail="Failed to parse report")
+
+    data["feedback"] = {
+        "accurate": body.accurate,
+        "note": body.note,
+        "at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    try:
+        path.write_text(json.dumps(data, indent=2))
+    except Exception:
+        raise HTTPException(status_code=500, detail="Failed to write report")
+
+    log.info("feedback recorded for %s: accurate=%s", filename, body.accurate)
+    return RedirectResponse(url=f"/reports/{filename}", status_code=303)
+
+
 def _handle(payload: dict) -> None:
+    # Prune stale dedup cache entries (older than 2× the dedup window).
+    cutoff = datetime.now(timezone.utc)
+    max_age_seconds = settings.dedup_window_minutes * 60 * 2
+    stale = [fp for fp, ts in _dedup_cache.items() if (cutoff - ts).total_seconds() > max_age_seconds]
+    for fp in stale:
+        _dedup_cache.pop(fp, None)
+
     try:
         report, meta = run_triage(payload)
         save_report(payload, report, meta)

@@ -1,12 +1,14 @@
 import json
 import subprocess
+from ora.config import settings
 from ora.tools.registry import TOOL_HANDLERS
-
-_BASE = ["kubectl", "--context", "minikube"]
 
 
 def _run(*args: str, max_bytes: int = 32_000) -> str:
-    cmd = _BASE + list(args)
+    cmd = ["kubectl"]
+    if settings.kubectl_context:
+        cmd += ["--context", settings.kubectl_context]
+    cmd += list(args)
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
     out = result.stdout + result.stderr
     if len(out) > max_bytes:

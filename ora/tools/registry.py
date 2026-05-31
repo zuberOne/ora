@@ -152,6 +152,40 @@ TOOLS: list[dict] = [
         "cache_control": {"type": "ephemeral"},
     },
     {
+        "name": "get_validator_performance",
+        "description": "Get Ethereum validator status and performance from the Beacon API. Use when alerts relate to validator duties, missed attestations, or sync committee performance.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "validator_pubkey": {"type": "string", "description": "0x-prefixed BLS public key"},
+                "epoch_count": {"type": "integer", "default": 5, "description": "Number of recent epochs to inspect"},
+            },
+            "required": ["validator_pubkey"],
+        },
+    },
+    {
+        "name": "get_ssv_cluster_status",
+        "description": "Get SSV Network cluster health for an owner address. Use when DVT cluster health, operator availability, or liquidation risk is relevant.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "owner_address": {"type": "string", "description": "Ethereum address of the cluster owner (0x-prefixed)"},
+            },
+            "required": ["owner_address"],
+        },
+    },
+    {
+        "name": "check_operator_health",
+        "description": "Check SSV Network operator health and 24h performance score. Use when a specific operator may be contributing to DVT cluster failures.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "operator_id": {"type": "string", "description": "SSV Network operator ID (numeric string)"},
+            },
+            "required": ["operator_id"],
+        },
+    },
+    {
         "name": "submit_report",
         "description": (
             "Submit the final triage report and end the investigation. "
