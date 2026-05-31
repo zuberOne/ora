@@ -133,6 +133,23 @@ def _escape(text: str) -> str:
     )
 
 
+def _meta_bar(meta: dict) -> str:
+    if not meta:
+        return ""
+    iterations = meta.get("iterations", "?")
+    inp = meta.get("input_tokens", 0)
+    out = meta.get("output_tokens", 0)
+    cache = meta.get("cache_read_tokens", 0)
+    cost = meta.get("estimated_cost_usd", 0.0)
+    return (
+        f'<span class="ts" style="margin-left:1rem">'
+        f'{iterations} iterations &middot; '
+        f'{inp:,} in / {out:,} out / {cache:,} cache &middot; '
+        f'${cost:.4f}'
+        f'</span>'
+    )
+
+
 def _alert_name(data: dict) -> str:
     try:
         return data["alert"]["alerts"][0]["labels"].get(
@@ -157,14 +174,18 @@ async def list_reports() -> HTMLResponse:
         ts = data.get("timestamp", "")
         alert_name = _alert_name(data)
         report = data.get("report", {})
+        meta = data.get("meta", {})
         confidence = report.get("confidence", "")
         cause = _escape(report.get("probable_cause", ""))
+        cost_str = f'${meta["estimated_cost_usd"]:.4f}' if meta.get("estimated_cost_usd") is not None else "—"
+        iters_str = str(meta.get("iterations", "—"))
         rows.append(
             f"""<tr>
               <td class="ts">{_escape(ts)}</td>
               <td><a href="/reports/{_escape(f.name)}">{_escape(alert_name)}</a></td>
               <td>{_confidence_badge(confidence)}</td>
               <td class="cause">{cause}</td>
+              <td class="ts" style="white-space:nowrap">{iters_str} iter / {cost_str}</td>
             </tr>"""
         )
 
@@ -186,7 +207,7 @@ async def list_reports() -> HTMLResponse:
 </div>
 <table>
   <thead><tr>
-    <th>Timestamp</th><th>Alert</th><th>Confidence</th><th>Probable Cause</th>
+    <th>Timestamp</th><th>Alert</th><th>Confidence</th><th>Probable Cause</th><th>Cost</th>
   </tr></thead>
   <tbody>{rows_html}</tbody>
 </table>
@@ -224,6 +245,7 @@ async def get_report(filename: str) -> HTMLResponse:
     ts = _escape(data.get("timestamp", ""))
     alert_name = _escape(_alert_name(data))
     report = data.get("report", {})
+    meta = data.get("meta", {})
     confidence = report.get("confidence", "")
     cause = _escape(report.get("probable_cause", ""))
 
@@ -281,6 +303,7 @@ async def get_report(filename: str) -> HTMLResponse:
 <h1>{alert_name}</h1>
 <div style="margin-bottom:1rem">
   <span class="ts">{ts}</span>&nbsp;&nbsp;{_confidence_badge(confidence)}
+  {_meta_bar(meta)}
 </div>
 
 <h2>Probable Cause</h2>
@@ -301,8 +324,8 @@ async def get_report(filename: str) -> HTMLResponse:
 
 def _handle(payload: dict) -> None:
     try:
-        report = run_triage(payload)
-        save_report(payload, report)
+        report, meta = run_triage(payload)
+        save_report(payload, report, meta)
         post_to_slack(payload, report)
     except Exception:
         log.exception("ora pipeline failed")

@@ -224,8 +224,8 @@ def main():
     print("=" * 60)
     print()
 
-    report = run_triage(alert)
-    path = save_report(alert, report)
+    report, meta = run_triage(alert)
+    path = save_report(alert, report, meta)
 
     print()
     print("=" * 60)
@@ -233,7 +233,10 @@ def main():
     print("=" * 60)
     print(json.dumps(report, indent=2))
     print()
-    print(f"saved → {path}")
+    print(f"iterations : {meta['iterations']}")
+    print(f"tokens     : {meta['input_tokens']:,} in / {meta['output_tokens']:,} out / {meta['cache_read_tokens']:,} cache hit")
+    print(f"cost       : ${meta['estimated_cost_usd']:.4f}")
+    print(f"saved      → {path}")
 
 
 if __name__ == "__main__":

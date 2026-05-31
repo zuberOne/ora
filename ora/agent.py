@@ -89,12 +89,50 @@ def _get_client() -> anthropic.Anthropic:
     return _client
 
 
-def run_triage(alert_payload: dict) -> dict:
+_COST_PER_M = {
+    "input": 15.0,
+    "output": 75.0,
+    "cache_read": 1.50,
+    "cache_write": 3.75,
+}
+
+
+def _compute_cost(u: dict) -> float:
+    cost = (
+        u["input_tokens"] * _COST_PER_M["input"]
+        + u["output_tokens"] * _COST_PER_M["output"]
+        + u["cache_read_tokens"] * _COST_PER_M["cache_read"]
+        + u["cache_write_tokens"] * _COST_PER_M["cache_write"]
+    ) / 1_000_000
+    return round(cost, 4)
+
+
+def run_triage(alert_payload: dict) -> tuple[dict, dict]:
     """
-    Investigate an alert and return the final report dict (or an error envelope).
-    Synchronous bounded loop; max settings.max_tool_iterations tool calls.
+    Investigate an alert and return (report_dict, meta_dict).
+    meta_dict contains iteration count, token usage, and estimated cost.
     """
     client = _get_client()
+
+    usage_totals: dict = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+    }
+
+    def _accumulate(u: object) -> None:
+        usage_totals["input_tokens"] += getattr(u, "input_tokens", 0)
+        usage_totals["output_tokens"] += getattr(u, "output_tokens", 0)
+        usage_totals["cache_read_tokens"] += getattr(u, "cache_read_input_tokens", 0)
+        usage_totals["cache_write_tokens"] += getattr(u, "cache_creation_input_tokens", 0)
+
+    def _meta(iterations: int) -> dict:
+        return {
+            "iterations": iterations,
+            **usage_totals,
+            "estimated_cost_usd": _compute_cost(usage_totals),
+        }
 
     messages: list[dict] = [
         {
@@ -124,6 +162,7 @@ def run_triage(alert_payload: dict) -> dict:
             messages=messages,
         )
 
+        _accumulate(response.usage)
         log.info(
             "iteration=%d stop=%s usage=%s",
             iteration,
@@ -132,15 +171,18 @@ def run_triage(alert_payload: dict) -> dict:
         )
 
         if response.stop_reason == "end_turn":
-            return {
-                "error": "agent_ended_without_report",
-                "last_text": next(
-                    (b.text for b in response.content if hasattr(b, "text")), ""
-                ),
-            }
+            return (
+                {
+                    "error": "agent_ended_without_report",
+                    "last_text": next(
+                        (b.text for b in response.content if hasattr(b, "text")), ""
+                    ),
+                },
+                _meta(iteration + 1),
+            )
 
         if response.stop_reason != "tool_use":
-            return {"error": f"unexpected_stop_reason: {response.stop_reason}"}
+            return {"error": f"unexpected_stop_reason: {response.stop_reason}"}, _meta(iteration + 1)
 
         messages.append({"role": "assistant", "content": response.content})
 
@@ -150,7 +192,7 @@ def run_triage(alert_payload: dict) -> dict:
                 continue
 
             if block.name == "submit_report":
-                return block.input  # type: ignore[return-value]
+                return block.input, _meta(iteration + 1)  # type: ignore[return-value]
 
             handler = TOOL_HANDLERS.get(block.name)
             if handler is None:
@@ -182,10 +224,10 @@ def run_triage(alert_payload: dict) -> dict:
 
         messages.append({"role": "user", "content": tool_results})
 
-    return {"error": "max_iterations_reached", "iterations": settings.max_tool_iterations}
+    return {"error": "max_iterations_reached"}, _meta(settings.max_tool_iterations)
 
 
-def save_report(alert_payload: dict, report: dict) -> Path:
+def save_report(alert_payload: dict, report: dict, meta: dict | None = None) -> Path:
     """Write alert + report to reports/ as a single JSON file. Returns the path."""
     reports_dir = Path(settings.reports_dir)
     reports_dir.mkdir(parents=True, exist_ok=True)
@@ -199,11 +241,15 @@ def save_report(alert_payload: dict, report: dict) -> Path:
     filename = f"{ts}_{alert_name}.json"
     path = reports_dir / filename
 
-    path.write_text(json.dumps({
+    payload: dict = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "alert": alert_payload,
         "report": report,
-    }, indent=2))
+    }
+    if meta is not None:
+        payload["meta"] = meta
+
+    path.write_text(json.dumps(payload, indent=2))
 
     log.info("report saved to %s", path)
     return path
