@@ -118,7 +118,7 @@ kubectl apply -f demo_deploy/argocd-apps/ora-demo.yaml
 # ── 7. Apply RBAC for Ora ─────────────────────────────────────────────────────
 if [[ -f demo_deploy/kubernetes/rbac.yaml ]]; then
   info "Applying Ora RBAC"
-  kubectl apply -f demo_deploy/kubernetes/rbac.yaml
+  kubectl apply -f demo_deploy/kubernetes/rbac.yaml || warn "RBAC apply failed — Ora runs on host so this is non-fatal for local dev"
 fi
 
 # ── 8. Wait for apps to sync ──────────────────────────────────────────────────
