@@ -42,8 +42,8 @@ ok "minikube running at $MINIKUBE_IP"
 info "Installing ArgoCD"
 kubectl get namespace "$ARGOCD_NS" &>/dev/null || kubectl create namespace "$ARGOCD_NS"
 kubectl apply -n "$ARGOCD_NS" -f "$ARGOCD_INSTALL_URL" --server-side 2>&1 | tail -3
-info "Waiting for ArgoCD server to be ready (up to 3 min)"
-kubectl rollout status deployment/argocd-server -n "$ARGOCD_NS" --timeout=180s
+info "Waiting for ArgoCD server to be ready (up to 10 min)"
+kubectl rollout status deployment/argocd-server -n "$ARGOCD_NS" --timeout=600s
 ok "ArgoCD ready"
 
 # ── 2. ArgoCD login ────────────────────────────────────────────────────────────
@@ -92,6 +92,15 @@ fi
 # ── 5. Deploy monitoring stack ────────────────────────────────────────────────
 info "Applying monitoring app-of-apps (Prometheus + Alertmanager + Loki + Promtail)"
 kubectl apply -f demo_deploy/argocd-apps/monitoring.yaml
+
+info "Waiting for monitoring namespace (ArgoCD creates it on first sync)"
+for _ in $(seq 1 30); do
+  kubectl get namespace monitoring &>/dev/null && break
+  echo -n "."; sleep 10
+done
+kubectl get namespace monitoring &>/dev/null || die "monitoring namespace never appeared — check ArgoCD sync"
+echo " ✓"
+
 kubectl apply -f demo_deploy/kubernetes/prometheus-nodeport.yaml
 kubectl apply -f demo_deploy/kubernetes/loki-nodeport.yaml
 
