@@ -176,4 +176,4 @@ echo "  python -m ora.server"
 echo
 echo "Run a test:"
 echo "  python scripts/test_run.py --crashloop"
-echo "  open http://localhost:8080/reports"
+echo "  open http://localhost:8023/reports"

@@ -665,4 +665,4 @@ def _handle(payload: dict) -> None:
 
 def main():
     logging.basicConfig(level=logging.INFO)
-    uvicorn.run("ora.server:app", host="0.0.0.0", port=8080, reload=False)
+    uvicorn.run("ora.server:app", host="0.0.0.0", port=8023, reload=False)

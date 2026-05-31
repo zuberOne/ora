@@ -37,14 +37,14 @@ Test it:
 
 ```bash
 python scripts/test_run.py --crashloop
-open http://localhost:8080/reports
+open http://localhost:8023/reports
 ```
 
 **Access URLs:**
 
 | Service | URL |
 |---|---|
-| Ora reports UI | `http://localhost:8080/reports` |
+| Ora reports UI | `http://localhost:8023/reports` |
 | Prometheus | `http://$(minikube ip):30090` |
 | Loki | `http://$(minikube ip):30300` |
 | ArgoCD UI | `https://localhost:44380` |
@@ -70,7 +70,7 @@ kubectl rollout status deployment/argocd-server -n argocd --timeout=180s
 kubectl -n argocd get secret argocd-initial-admin-secret \
   -o jsonpath="{.data.password}" | base64 -d
 
-# Port-forward (use 44380 — Ora runs on 8080)
+# Port-forward (use 44380 — Ora runs on 8023)
 kubectl port-forward svc/argocd-server -n argocd 44380:443 &
 
 # Log in

@@ -15,7 +15,7 @@ Alertmanager  →  POST /webhook  →  agent loop  →  submit_report  →  /rep
 1. Alertmanager fires an alert matching `severity=page` and delivers it to Ora's webhook
 2. The agent reads the relevant runbook (if one exists), then queries Prometheus to confirm the alert, checks recent deploys/commits, and fetches pod logs
 3. After at most 8 tool calls, the agent calls `submit_report` with a structured triage report
-4. The report is persisted as JSON and rendered in the dark-theme web UI at `http://localhost:8080/reports`
+4. The report is persisted as JSON and rendered in the dark-theme web UI at `http://localhost:8023/reports`
 
 ---
 
@@ -104,7 +104,7 @@ cp .env.example .env
 python -m ora.server
 ```
 
-Server runs at `http://localhost:8080`. Reports UI at `http://localhost:8080/reports`.
+Server runs at `http://localhost:8023`. Reports UI at `http://localhost:8023/reports`.
 
 **Test without a live cluster:**
 ```bash
@@ -157,9 +157,9 @@ ArgoCD will sync three child Applications into the `ora-test` namespace:
 ```
 ArgoCD syncs broken workloads
   → Prometheus fires PrometheusRule alerts
-    → Alertmanager delivers to http://host.minikube.internal:8080/webhook
+    → Alertmanager delivers to http://host.minikube.internal:8023/webhook
       → Ora investigates
-        → Report appears at http://localhost:8080/reports
+        → Report appears at http://localhost:8023/reports
 ```
 
 ---
