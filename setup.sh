@@ -80,13 +80,20 @@ else
 fi
 
 # ── 4. Optional: add private GitHub repo ──────────────────────────────────────
-if [[ -n "${GH_PAT:-}" ]]; then
+# Resolve token from: explicit GH_PAT > GH_TOKEN > GITHUB_TOKEN > ORA_GITHUB_TOKEN in .env
+_GH_TOKEN="${GH_PAT:-${GH_TOKEN:-${GITHUB_TOKEN:-}}}"
+if [[ -z "$_GH_TOKEN" ]] && [[ -f .env ]]; then
+  _GH_TOKEN=$(grep '^ORA_GITHUB_TOKEN=' .env | cut -d= -f2-)
+fi
+
+if [[ -n "$_GH_TOKEN" ]]; then
   info "Adding GitHub repo credentials to ArgoCD"
   argocd repo add https://github.com/zuberOne/ora.git \
-    --username zuberOne --password "$GH_PAT" || warn "repo add failed (may already exist)"
+    --username zuberOne --password "$_GH_TOKEN" --grpc-web 2>/dev/null \
+    || warn "repo add failed (may already exist)"
   ok "GitHub repo added"
 else
-  warn "GH_PAT not set — skipping repo credential (only needed for private repos)"
+  warn "No GitHub token found — skipping repo credential (set GH_TOKEN, GITHUB_TOKEN, or ORA_GITHUB_TOKEN in .env)"
 fi
 
 # ── 5. Deploy monitoring stack ────────────────────────────────────────────────
