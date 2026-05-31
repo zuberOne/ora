@@ -27,7 +27,21 @@ RULES
 5. When ready, call submit_remediation_plan with the structured plan.
 6. If you cannot determine a safe, minimal fix, call submit_remediation_plan with
    confidence=low and explain in action_summary.
-7. Never propose kubectl apply, exec, delete, or any destructive operation.\
+7. Never propose kubectl apply, exec, delete, or any destructive operation.
+8. NEVER include spec.selector in any Deployment or StatefulSet YAML — this field
+   is immutable after creation and will cause apply to fail.
+9. For crashloop caused by missing config (ConfigMap/Secret), the fix is ONLY the
+   missing ConfigMap or Secret — not a Deployment patch. The Deployment already
+   references it; just create the missing resource.
+10. claim_yaml must be the minimal Kubernetes manifest(s) that resolve the root cause.
+    Prefer standalone resources (ConfigMap, Secret) over Deployment patches.
+11. Set target_workload to the name of the failing Deployment (e.g. the Deployment
+    named in the alert). The pipeline seeds this workload into the sandbox and applies
+    your fix on top, so it can confirm pods actually become Running.
+12. Format action_summary for human readability: write it as short newline-separated
+    lines or a numbered list (one step per line, each ending with an actual newline),
+    NOT one long run-on paragraph. Lead with a one-line summary of the root cause,
+    then the concrete steps.\
 """
 
 _PLANNER_TOOLS = [
@@ -73,6 +87,10 @@ _PLANNER_TOOLS = [
                 "staging_namespace": {"type": "string"},
                 "rollback_yaml": {"type": "string"},
                 "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+                "target_workload": {
+                    "type": "string",
+                    "description": "Name of the failing Deployment that should be seeded into the sandbox to validate the fix (e.g. 'demo-app'). Leave empty if the fix is not validated against a specific workload.",
+                },
             },
             "required": [
                 "action_summary",
@@ -106,6 +124,7 @@ class RemediationPlan:
     staging_namespace: str
     rollback_yaml: str
     confidence: str
+    target_workload: str = ""   # Deployment name to seed into the sandbox (e.g. "demo-app")
     approved: bool = False
     status: str = "pending"
     notes: str = ""
@@ -255,6 +274,7 @@ def run_remediation_planner(report: dict, alert_payload: dict) -> RemediationPla
                     staging_namespace=plan_input.get("staging_namespace", ""),
                     rollback_yaml=plan_input.get("rollback_yaml", ""),
                     confidence=plan_input.get("confidence", "low"),
+                    target_workload=plan_input.get("target_workload", ""),
                 )
                 return plan
 

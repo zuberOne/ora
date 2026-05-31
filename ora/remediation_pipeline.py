@@ -36,7 +36,7 @@ async def run_pipeline(plan) -> PipelineResult:
     """
     from ora.tools.remediation_tools import (
         create_sandbox, destroy_sandbox,
-        apply_to_sandbox, wait_for_ready,
+        apply_to_sandbox, wait_for_ready, seed_sandbox,
     )
     from ora.agents.verifier import verify_sandbox
     from ora.agents.decision import decide
@@ -67,6 +67,18 @@ async def run_pipeline(plan) -> PipelineResult:
         sandbox_ns = sandbox_result
         log.info("pipeline[%s]: sandbox ready at %s", plan.id, sandbox_ns)
 
+        # ── 1b. Seed the failing workload into the sandbox ─────────────────
+        # Without the real workload present, applying only the fix (e.g. a
+        # ConfigMap) produces zero pods and verification can never confirm health.
+        source_ns = plan.staging_namespace or "ora-test"
+        if plan.target_workload:
+            log.info("pipeline[%s]: seeding workload %s from %s", plan.id, plan.target_workload, source_ns)
+            _update_plan("seeding")
+            seed_result = await asyncio.to_thread(
+                seed_sandbox, plan.target_workload, source_ns, sandbox_ns
+            )
+            log.info("pipeline[%s]: seed result: %s", plan.id, seed_result)
+
         # ── 2. Dry-run apply ───────────────────────────────────────────────
         log.info("pipeline[%s]: dry-run apply to %s", plan.id, sandbox_ns)
         _update_plan("dry_run")
@@ -88,7 +100,7 @@ async def run_pipeline(plan) -> PipelineResult:
         log.info("pipeline[%s]: waiting for ready", plan.id)
         _update_plan("waiting")
         wait_result = await asyncio.to_thread(
-            wait_for_ready, "demo-app", sandbox_ns, 300
+            wait_for_ready, plan.target_workload or "demo-app", sandbox_ns, 120
         )
         if wait_result == "timeout":
             log.warning("pipeline[%s]: timeout waiting for ready", plan.id)

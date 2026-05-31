@@ -78,6 +78,12 @@ _ASCII_LOGO = """
   ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝
   autonomous on-call agent"""
 
+_NAV = f"""<nav style="display:flex;gap:2rem;align-items:center;padding:0.6rem 0 0.8rem;margin-bottom:1rem;border-bottom:1px solid #2a2a2a;font-size:0.9rem">
+  <pre style="color:#6366f1;font-size:0.85rem;line-height:1.15;margin:0;white-space:pre">{_ASCII_LOGO}</pre>
+  <a href="/reports" style="color:#a3a3a3;text-decoration:none">Alerts</a>
+  <a href="/remediations" style="color:#a3a3a3;text-decoration:none">Remediations</a>
+</nav>"""
+
 _BASE_STYLE = """
     body {
         background: #0f0f0f;
@@ -183,7 +189,11 @@ _BASE_STYLE = """
 
 def _confidence_badge(confidence: str) -> str:
     color = _CONFIDENCE_COLOR.get(confidence.lower(), "#737373")
-    return f'<span class="badge" style="background:{color}">{confidence.upper()}</span>'
+    return (
+        f'<span style="display:inline-flex;align-items:center;gap:6px;font-size:0.85rem;color:#d4d4d4">'
+        f'<span style="width:9px;height:9px;border-radius:50%;background:{color};display:inline-block"></span>'
+        f'{_escape(confidence.upper())}</span>'
+    )
 
 
 def _escape(text: str) -> str:
@@ -316,7 +326,7 @@ async def list_reports() -> HTMLResponse:
 <style>{_BASE_STYLE}</style>
 </head>
 <body>
-<span class="logo">{_ASCII_LOGO}</span>
+{_NAV}
 <div class="toolbar">
   <h1>Triage Reports <span style="color:#555;font-size:0.9rem">({count})</span></h1>
   <form method="post" action="/reports/clear" onsubmit="return confirm('Delete all {count} report(s)?')">
@@ -348,7 +358,36 @@ _STATUS_COLOR = {
     "pending": "#eab308",
     "approved": "#22c55e",
     "rejected": "#ef4444",
+    # pipeline progress
+    "creating_sandbox": "#3b82f6",
+    "seeding": "#3b82f6",
+    "dry_run": "#3b82f6",
+    "applying": "#3b82f6",
+    "waiting": "#3b82f6",
+    "verifying": "#3b82f6",
+    "deciding": "#3b82f6",
+    "promoting": "#3b82f6",
+    # terminal verdicts
+    "promoted": "#22c55e",
+    "rolled_back": "#f97316",
+    "escalated": "#eab308",
+    "failed": "#ef4444",
 }
+
+# Statuses that represent a positive verdict — rendered with a green dot.
+_POSITIVE_STATUS = {"promoted", "approved"}
+
+
+def _status_marker(status: str) -> str:
+    """Render a status as a colored dot + label. Positive verdicts get a green dot."""
+    color = _STATUS_COLOR.get(status, "#737373")
+    if status in _POSITIVE_STATUS:
+        color = "#22c55e"
+    return (
+        f'<span style="display:inline-flex;align-items:center;gap:6px;font-size:0.85rem;color:#d4d4d4">'
+        f'<span style="width:9px;height:9px;border-radius:50%;background:{color};display:inline-block"></span>'
+        f'{_escape(status.upper())}</span>'
+    )
 
 
 @app.get("/remediations", response_class=HTMLResponse)
@@ -361,8 +400,16 @@ async def list_remediations_ui() -> HTMLResponse:
         ts = _escape(p.created_at)
         alert = _escape(p.alert_name)
         action = _escape(p.action_summary)
-        status_color = _STATUS_COLOR.get(p.status, "#737373")
-        status_badge = f'<span class="badge" style="background:{status_color}">{p.status.upper()}</span>'
+        status_badge = _status_marker(p.status)
+        approve_btn = ""
+        if p.status == "pending":
+            approve_btn = f"""
+              <form method="post" action="/remediations/{_escape(p.id)}/approve" style="display:inline">
+                <button class="feedback-btn accurate" type="submit" style="padding:2px 10px;font-size:0.8rem">&#10003; Approve</button>
+              </form>
+              <form method="post" action="/remediations/{_escape(p.id)}/reject" style="display:inline;margin-left:4px">
+                <button class="feedback-btn inaccurate" type="submit" style="padding:2px 10px;font-size:0.8rem">&#10007; Reject</button>
+              </form>"""
         rows.append(
             f"""<tr>
               <td class="ts">{ts}</td>
@@ -370,6 +417,7 @@ async def list_remediations_ui() -> HTMLResponse:
               <td class="cause">{action}</td>
               <td>{_confidence_badge(p.confidence)}</td>
               <td>{status_badge}</td>
+              <td>{approve_btn}</td>
             </tr>"""
         )
 
@@ -386,13 +434,13 @@ async def list_remediations_ui() -> HTMLResponse:
 <style>{_BASE_STYLE}</style>
 </head>
 <body>
-<span class="logo">{_ASCII_LOGO}</span>
+{_NAV}
 <div class="toolbar">
   <h1>Remediation Plans <span style="color:#555;font-size:0.9rem">({count})</span></h1>
 </div>
 <table>
   <thead><tr>
-    <th>Timestamp</th><th>Alert</th><th>Action</th><th>Confidence</th><th>Status</th>
+    <th>Timestamp</th><th>Alert</th><th>Action</th><th>Confidence</th><th>Status</th><th>Actions</th>
   </tr></thead>
   <tbody>{rows_html}</tbody>
 </table>
@@ -410,18 +458,27 @@ async def get_remediation_ui(plan_id: str) -> HTMLResponse:
     if plan is None:
         raise HTTPException(status_code=404, detail="Remediation plan not found")
 
-    status_color = _STATUS_COLOR.get(plan.status, "#737373")
-    status_badge = f'<span class="badge" style="background:{status_color}">{plan.status.upper()}</span>'
+    status_badge = _status_marker(plan.status)
 
     action_buttons = ""
     if plan.status == "pending":
         action_buttons = f"""
 <div style="margin-top:1rem;display:flex;gap:12px">
   <form method="post" action="/remediations/{_escape(plan_id)}/approve">
-    <button class="feedback-btn accurate" type="submit">&#10003; Approve</button>
+    <button class="feedback-btn accurate" type="submit">&#10003; Approve &amp; Run</button>
   </form>
   <form method="post" action="/remediations/{_escape(plan_id)}/reject">
     <button class="feedback-btn inaccurate" type="submit">&#10007; Reject</button>
+  </form>
+</div>"""
+    elif plan.status != "rejected":
+        action_buttons = f"""
+<div style="margin-top:1rem;display:flex;gap:12px">
+  <form method="post" action="/remediations/{_escape(plan_id)}/run">
+    <button class="feedback-btn accurate" type="submit">&#9654; Re-run Pipeline</button>
+  </form>
+  <form method="post" action="/remediations/{_escape(plan_id)}/run?loop=1">
+    <button class="feedback-btn" type="submit" style="border-color:#a855f7;color:#a855f7">&#8734; Run Until Resolved</button>
   </form>
 </div>"""
 
@@ -431,15 +488,19 @@ async def get_remediation_ui(plan_id: str) -> HTMLResponse:
 <style>{_BASE_STYLE}</style>
 </head>
 <body>
-<a class="back" href="/remediations">← All remediations</a>
+{_NAV}
 <h1>{_escape(plan.alert_name)}</h1>
-<div style="margin-bottom:1rem">
+<div style="margin-bottom:0.5rem">
   <span class="ts">{_escape(plan.created_at)}</span>&nbsp;&nbsp;
   {_confidence_badge(plan.confidence)}&nbsp;&nbsp;{status_badge}
 </div>
 
+{action_buttons}
+
+{"<h2>Pipeline Result</h2><div class='card' style='white-space:pre-wrap'>" + _escape(plan.notes) + "</div>" if plan.notes else ""}
+
 <h2>Action Summary</h2>
-<div class="card">{_escape(plan.action_summary)}</div>
+<div class="card" style="white-space:pre-wrap">{_escape(plan.action_summary)}</div>
 
 <h2>Staging Namespace</h2>
 <div class="card">{_escape(plan.staging_namespace)}</div>
@@ -449,8 +510,6 @@ async def get_remediation_ui(plan_id: str) -> HTMLResponse:
 
 <h2>Rollback YAML</h2>
 <div class="card"><pre>{_escape(plan.rollback_yaml)}</pre></div>
-
-{action_buttons}
 </body></html>"""
     return HTMLResponse(content=html)
 
@@ -469,6 +528,39 @@ async def approve_remediation(plan_id: str) -> RedirectResponse:
     plan.status = "approved"
     save_remediation(plan)
     log.info("remediation plan approved: %s", plan_id)
+    import asyncio, threading
+    from ora.remediation_pipeline import run_pipeline
+    threading.Thread(
+        target=lambda: asyncio.run(run_pipeline(plan)),
+        daemon=True,
+    ).start()
+    log.info("remediation pipeline started: %s", plan_id)
+    return RedirectResponse(url=f"/remediations/{plan_id}", status_code=303)
+
+
+@app.post("/remediations/{plan_id}/run")
+async def run_remediation(plan_id: str, loop: int = 0) -> RedirectResponse:
+    if "/" in plan_id or "\\" in plan_id or plan_id.startswith("."):
+        raise HTTPException(status_code=400, detail="Invalid plan id")
+    from ora.remediation import load_remediation
+    plan = load_remediation(plan_id)
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Remediation plan not found")
+    import asyncio, threading
+    from ora.remediation_pipeline import run_pipeline
+
+    def _run_loop(p):
+        while True:
+            result = asyncio.run(run_pipeline(p))
+            if result.action in ("promoted", "failed") or not loop:
+                break
+            # reload plan in case notes/status were updated
+            p = load_remediation(plan_id)
+            if p is None or p.status == "rejected":
+                break
+
+    threading.Thread(target=_run_loop, args=(plan,), daemon=True).start()
+    log.info("remediation pipeline started (loop=%s): %s", bool(loop), plan_id)
     return RedirectResponse(url=f"/remediations/{plan_id}", status_code=303)
 
 
@@ -535,7 +627,8 @@ async def get_report(filename: str) -> HTMLResponse:
 
     # Suggested actions
     actions = "".join(
-        f"<li>{_escape(a)}</li>" for a in report.get("suggested_actions", [])
+        f'<div class="card" style="margin-bottom:0.5rem;padding:0.6rem 1rem">{_escape(a)}</div>'
+        for a in report.get("suggested_actions", [])
     )
 
     # Recent changes
@@ -556,6 +649,20 @@ async def get_report(filename: str) -> HTMLResponse:
     runbooks = "".join(_runbook_item(r) for r in report.get("runbook_references", []))
 
     feedback_html = _feedback_section(filename, data.get("feedback"))
+
+    # Remediation plan link
+    from ora.remediation import list_remediations
+    remediation_link = ""
+    for plan in list_remediations():
+        if plan.report_id == filename:
+            status_color = _STATUS_COLOR.get(plan.status, "#737373")
+            remediation_link = (
+                f'<a href="/remediations/{_escape(plan.id)}" '
+                f'style="display:inline-block;margin-top:0.5rem;padding:4px 14px;border-radius:4px;'
+                f'border:1px solid {status_color};color:{status_color};text-decoration:none;font-size:0.85rem">'
+                f'&#128295; Remediation plan &mdash; {plan.status.upper()}</a>'
+            )
+            break
 
     # Tool trace collapsible block
     tool_trace_html = ""
@@ -587,26 +694,27 @@ async def get_report(filename: str) -> HTMLResponse:
 <style>{_BASE_STYLE}</style>
 </head>
 <body>
-<a class="back" href="/reports">← All reports</a>
+{_NAV}
 <h1>{alert_name}</h1>
 <div style="margin-bottom:1rem">
   <span class="ts">{ts}</span>&nbsp;&nbsp;{_confidence_badge(confidence)}
   {_meta_bar(meta)}
+  {remediation_link}
 </div>
 
 {tool_trace_html}
 <h2>Probable Cause</h2>
 <div class="card">{cause}</div>
 
-{"<h2>Suggested Actions</h2><ul>" + actions + "</ul>" if actions else ""}
+{"<h2>Suggested Actions</h2>" + actions if actions else ""}
 
 {"<h2>Runbook References</h2><ul>" + runbooks + "</ul>" if runbooks else ""}
+
+{"<h2>Key Log Lines</h2>" + chr(10).join(log_blocks) if log_blocks else ""}
 
 {"<h2>Evidence</h2>" + chr(10).join(evidence_items) if evidence_items else ""}
 
 {"<h2>Recent Changes in Blast Radius</h2><ul>" + changes + "</ul>" if changes else ""}
-
-{"<h2>Key Log Lines</h2>" + chr(10).join(log_blocks) if log_blocks else ""}
 
 {feedback_html}
 </body></html>"""
@@ -660,11 +768,12 @@ def _handle(payload: dict) -> None:
 
     try:
         report, meta = run_triage(payload)
-        save_report(payload, report, meta)
+        report_path = save_report(payload, report, meta)
         if settings.remediation_enabled:
             try:
                 remediation_plan = run_remediation_planner(report, payload)
                 if remediation_plan:
+                    remediation_plan.report_id = report_path.name
                     save_remediation(remediation_plan)
                     log.info("remediation plan saved: %s", remediation_plan.id)
                     if remediation_plan.approved:

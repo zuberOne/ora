@@ -19,10 +19,21 @@ class VerificationResult:
 
 _VERIFIER_SYSTEM = """\
 You are a Kubernetes health verifier. A remediation was applied to a sandbox namespace.
-Determine if it succeeded by checking pod readiness and key metrics.
+Determine if it succeeded by checking whether pods are actually Running and Ready in
+the sandbox namespace.
 
-Call kubectl_get to check pods in the namespace, optionally query_prometheus for the
-alert metric. Then call submit_verification with your verdict.
+PRIMARY check (required): call kubectl_get with resource="pods" and the sandbox namespace.
+- If there are zero pods in the sandbox namespace, return healthy=false immediately.
+  No pods means the fix was not applied or the workload is not running.
+- If pods exist but none are Running/Ready, return healthy=false.
+- Only if pods ARE Running and Ready should you consider the alert metric as secondary
+  confirmation.
+
+SECONDARY check (optional): if pods are healthy, you may call query_prometheus to see
+whether the alert condition has also cleared. A still-firing alert lowers confidence but
+should not override clear pod evidence of health.
+
+Call submit_verification with your final verdict.
 
 Be conservative: if unsure, return healthy=false.
 """
@@ -63,9 +74,13 @@ def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: 
     client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
 
     messages = [{"role": "user", "content": (
-        f"Verify remediation in namespace '{sandbox_namespace}'.\n"
-        f"Original alert: {alert_name} from namespace {original_namespace}.\n"
-        f"Check if pods are running and the alert condition has cleared. "
+        f"First check pods in sandbox namespace '{sandbox_namespace}' using kubectl_get. "
+        f"Healthy means pods are Running and Ready there. "
+        f"If there are zero pods in '{sandbox_namespace}', return healthy=false — "
+        f"no pods means the fix was not applied or the workload is not running. "
+        f"Do NOT base healthy=true on the production alert being absent; "
+        f"the sandbox must show positive evidence of health (Running/Ready pods). "
+        f"Original alert for context: {alert_name} from namespace {original_namespace}. "
         f"Call submit_verification when done."
     )}]
 

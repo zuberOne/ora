@@ -88,7 +88,7 @@ spec:
             return f"kubectl apply error: {out.strip()}"
 
         sandbox_ns = f"{name}-sandbox"
-        deadline = time.time() + 60
+        deadline = time.time() + 120
         while time.time() < deadline:
             ns_out, ns_rc = _run_kubectl(
                 "get", "namespace", sandbox_ns, "--ignore-not-found"
@@ -99,6 +99,40 @@ spec:
         return f"timeout waiting for namespace {sandbox_ns} to be created"
     except Exception as e:
         return f"error creating sandbox: {e}"
+
+
+def seed_sandbox(workload: str, source_namespace: str, sandbox_namespace: str) -> str:
+    """Copy a failing Deployment from source_namespace into the sandbox so the fix
+    can be validated against a real workload. Strips cluster-specific metadata and
+    the immutable status; keeps spec intact (selector is fine on a fresh create)."""
+    try:
+        out, rc = _run_kubectl(
+            "get", "deployment", workload, "-n", source_namespace, "-o", "json"
+        )
+        if rc != 0:
+            return f"seed: could not read deployment {workload} in {source_namespace}: {out.strip()[:300]}"
+
+        dep = json.loads(out)
+        # strip everything cluster/namespace-specific
+        dep["metadata"]["namespace"] = sandbox_namespace
+        for f in ("resourceVersion", "uid", "creationTimestamp", "generation", "managedFields"):
+            dep["metadata"].pop(f, None)
+        annotations = dep["metadata"].get("annotations", {})
+        for a in list(annotations):
+            if a.startswith("kubectl.kubernetes.io/") or a.startswith("argocd.argoproj.io/") or a.startswith("deployment.kubernetes.io/"):
+                annotations.pop(a, None)
+        dep.pop("status", None)
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tmp:
+            tmp.write(json.dumps(dep))
+            tmpfile = tmp.name
+
+        ap_out, ap_rc = _run_kubectl("apply", "-f", tmpfile, "-n", sandbox_namespace)
+        if ap_rc != 0:
+            return f"seed: apply failed: {ap_out.strip()[:300]}"
+        return f"seeded {workload} into {sandbox_namespace}"
+    except Exception as e:
+        return f"error seeding sandbox: {e}"
 
 
 def destroy_sandbox(name: str) -> str:
@@ -115,6 +149,14 @@ def destroy_sandbox(name: str) -> str:
 
 def apply_to_sandbox(yaml_str: str, namespace: str, dry_run: bool = True) -> str:
     try:
+        # rewrite any hardcoded namespace in the YAML to the sandbox namespace
+        import re
+        yaml_str = re.sub(
+            r"(^\s*namespace:\s*)(\S+)",
+            lambda m: m.group(1) + namespace,
+            yaml_str,
+            flags=re.MULTILINE,
+        )
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".yaml", delete=False
         ) as tmp:

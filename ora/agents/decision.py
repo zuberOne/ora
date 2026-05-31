@@ -51,6 +51,12 @@ def decide(plan_summary: str, verification: VerificationResult) -> DecisionResul
     )
 
     text = response.content[0].text.strip()
+    # strip markdown code fences if model wrapped the JSON
+    if text.startswith("```"):
+        text = text.split("```")[1]
+        if text.startswith("json"):
+            text = text[4:]
+        text = text.strip()
     try:
         data = json.loads(text)
         return DecisionResult(
