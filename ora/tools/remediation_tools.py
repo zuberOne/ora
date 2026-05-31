@@ -1,5 +1,7 @@
 import json
 import subprocess
+import tempfile
+import time
 
 from ora.config import settings
 from ora.tools.registry import TOOL_HANDLERS
@@ -60,3 +62,103 @@ def get_claim(kind: str, namespace: str, name: str) -> str:
 
 TOOL_HANDLERS["list_xrds"] = list_xrds
 TOOL_HANDLERS["get_claim"] = get_claim
+
+
+def create_sandbox(name: str, ttl_minutes: int = 30) -> str:
+    yaml_content = f"""apiVersion: ora.dev/v1alpha1
+kind: SandboxEnvironment
+metadata:
+  name: {name}
+  namespace: default
+spec:
+  sandboxName: {name}
+  ttlMinutes: {ttl_minutes}
+  resourceQuota: small
+  targetNamespace: ora-test
+"""
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".yaml", delete=False
+        ) as tmp:
+            tmp.write(yaml_content)
+            tmpfile = tmp.name
+
+        out, rc = _run_kubectl("apply", "-f", tmpfile)
+        if rc != 0:
+            return f"kubectl apply error: {out.strip()}"
+
+        sandbox_ns = f"{name}-sandbox"
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            ns_out, ns_rc = _run_kubectl(
+                "get", "namespace", sandbox_ns, "--ignore-not-found"
+            )
+            if ns_rc == 0 and sandbox_ns in ns_out:
+                return sandbox_ns
+            time.sleep(5)
+        return f"timeout waiting for namespace {sandbox_ns} to be created"
+    except Exception as e:
+        return f"error creating sandbox: {e}"
+
+
+def destroy_sandbox(name: str) -> str:
+    try:
+        out, rc = _run_kubectl(
+            "delete", "sandboxenvironment", name, "--ignore-not-found"
+        )
+        if rc != 0:
+            return f"kubectl delete error: {out.strip()}"
+        return "destroyed"
+    except Exception as e:
+        return f"error destroying sandbox: {e}"
+
+
+def apply_to_sandbox(yaml_str: str, namespace: str, dry_run: bool = True) -> str:
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".yaml", delete=False
+        ) as tmp:
+            tmp.write(yaml_str)
+            tmpfile = tmp.name
+
+        cmd = ["kubectl"]
+        if settings.kubectl_context:
+            cmd += ["--context", settings.kubectl_context]
+        cmd += ["apply", "-f", tmpfile, "-n", namespace]
+        if dry_run:
+            cmd += ["--dry-run=server"]
+
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        combined = (result.stdout + result.stderr).strip()
+        return combined[:2000]
+    except Exception as e:
+        return f"error applying to sandbox: {e}"
+
+
+def wait_for_ready(
+    deployment: str, namespace: str, timeout_seconds: int = 300
+) -> str:
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        try:
+            out, rc = _run_kubectl(
+                "get", "deployment", deployment, "-n", namespace, "-o", "json"
+            )
+            if rc != 0:
+                return f"kubectl error: {out.strip()}"
+            data = json.loads(out)
+            status = data.get("status", {})
+            replicas = status.get("replicas", 0)
+            ready_replicas = status.get("readyReplicas", 0)
+            if replicas > 0 and ready_replicas >= replicas:
+                return "ready"
+        except Exception as e:
+            return f"error checking deployment: {e}"
+        time.sleep(10)
+    return "timeout"
+
+
+TOOL_HANDLERS["create_sandbox"] = create_sandbox
+TOOL_HANDLERS["destroy_sandbox"] = destroy_sandbox
+TOOL_HANDLERS["apply_to_sandbox"] = apply_to_sandbox
+TOOL_HANDLERS["wait_for_ready"] = wait_for_ready

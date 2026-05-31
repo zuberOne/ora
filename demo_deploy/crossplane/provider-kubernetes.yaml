@@ -3,16 +3,20 @@ kind: Provider
 metadata:
   name: provider-kubernetes
 spec:
-  package: xpkg.upbound.io/crossplane-contrib/provider-kubernetes:latest
-  controllerConfigRef:
+  package: xpkg.upbound.io/crossplane-contrib/provider-kubernetes:v1.2.1
+  runtimeConfigRef:
+    apiVersion: pkg.crossplane.io/v1beta1
+    kind: DeploymentRuntimeConfig
     name: provider-kubernetes-config
 ---
-apiVersion: pkg.crossplane.io/v1alpha1
-kind: ControllerConfig
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
 metadata:
   name: provider-kubernetes-config
 spec:
-  serviceAccountName: provider-kubernetes
+  serviceAccountTemplate:
+    metadata:
+      name: provider-kubernetes
 ---
 apiVersion: v1
 kind: ServiceAccount

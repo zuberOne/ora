@@ -204,6 +204,95 @@ TOOLS: list[dict] = [
         },
     },
     {
+        "name": "create_sandbox",
+        "description": (
+            "Apply a SandboxEnvironment claim to the cluster and wait for the "
+            "sandbox namespace to be created. Returns the sandbox namespace name "
+            "on success."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Name of the sandbox environment to create",
+                },
+                "ttl_minutes": {
+                    "type": "integer",
+                    "default": 30,
+                    "description": "Time-to-live in minutes before the sandbox is auto-destroyed",
+                },
+            },
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "destroy_sandbox",
+        "description": "Delete a SandboxEnvironment claim from the cluster.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Name of the sandbox environment to destroy",
+                },
+            },
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "apply_to_sandbox",
+        "description": (
+            "Apply a YAML manifest to a sandbox namespace. Use dry_run=true "
+            "(default) to validate before applying for real."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "yaml_str": {
+                    "type": "string",
+                    "description": "YAML manifest content to apply",
+                },
+                "namespace": {
+                    "type": "string",
+                    "description": "Target Kubernetes namespace",
+                },
+                "dry_run": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "If true, runs with --dry-run=server",
+                },
+            },
+            "required": ["yaml_str", "namespace"],
+        },
+    },
+    {
+        "name": "wait_for_ready",
+        "description": (
+            "Poll a Kubernetes deployment until all replicas are ready. "
+            "Returns 'ready', 'timeout', or an error string."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "deployment": {
+                    "type": "string",
+                    "description": "Deployment name",
+                },
+                "namespace": {
+                    "type": "string",
+                    "description": "Namespace the deployment lives in",
+                },
+                "timeout_seconds": {
+                    "type": "integer",
+                    "default": 300,
+                    "description": "Maximum seconds to wait before returning 'timeout'",
+                },
+            },
+            "required": ["deployment", "namespace"],
+        },
+    },
+    {
         "name": "submit_report",
         "description": (
             "Submit the final triage report and end the investigation. "

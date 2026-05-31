@@ -1,5 +1,6 @@
 {
   "permissions": {
+    "allow": ["Bash(*)", "Read(*)", "Write(*)", "Edit(*)"],
     "deny": [
       "Bash(rm *)",
       "Bash(rm -r*)",
@@ -19,7 +20,9 @@
       "Bash(h *)",
       "Bash(dd *)",
       "Bash(> /*)",
-      "Bash(chmod -R*)"
+      "Bash(chmod -R*)",
+      "Edit(*/.claude/settings.json)",
+      "Write(*/.claude/settings.json)"
     ]
   }
 }

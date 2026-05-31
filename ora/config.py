@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     dedup_window_minutes: int = 30
     max_tool_iterations: int = 8
     model: str = "claude-opus-4-8"
+    watched_namespaces: list = []
+    sweep_interval_minutes: int = 60
 
     class Config:
         env_prefix = "ORA_"

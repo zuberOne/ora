@@ -1,0 +1,43 @@
+apiVersion: apiextensions.crossplane.io/v1
+kind: CompositeResourceDefinition
+metadata:
+  name: xsandboxenvironments.ora.dev
+spec:
+  group: ora.dev
+  names:
+    kind: XSandboxEnvironment
+    plural: xsandboxenvironments
+  claimNames:
+    kind: SandboxEnvironment
+    plural: sandboxenvironments
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - sandboxName
+                - targetNamespace
+              properties:
+                sandboxName:
+                  type: string
+                  description: "The name slug for the namespace, e.g. 'remediation-abc123'"
+                ttlMinutes:
+                  type: integer
+                  default: 30
+                  description: "Time-to-live in minutes before the sandbox is torn down"
+                resourceQuota:
+                  type: string
+                  enum:
+                    - small
+                    - medium
+                  default: small
+                  description: "Resource quota tier for the sandbox namespace"
+                targetNamespace:
+                  type: string
+                  description: "The production namespace being mirrored by this sandbox"

@@ -3,6 +3,8 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
+from contextlib import asynccontextmanager
+
 import uvicorn
 from fastapi import FastAPI, BackgroundTasks, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -12,9 +14,18 @@ from ora.agent import run_triage, save_report
 from ora.alertmanager import AlertmanagerWebhook
 from ora.config import settings
 from ora.remediation import run_remediation_planner, save_remediation
+from ora.remediation_pipeline import run_pipeline
 from ora.slack import post_to_slack
+from ora.sweeper import start_sweeper
 
-app = FastAPI(title="Ora", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    start_sweeper(app)
+    yield
+
+
+app = FastAPI(title="Ora", version="0.1.0", lifespan=lifespan)
 log = logging.getLogger(__name__)
 
 _dedup_cache: dict[str, datetime] = {}
@@ -656,6 +667,13 @@ def _handle(payload: dict) -> None:
                 if remediation_plan:
                     save_remediation(remediation_plan)
                     log.info("remediation plan saved: %s", remediation_plan.id)
+                    if remediation_plan.approved:
+                        import asyncio, threading
+                        threading.Thread(
+                            target=lambda: asyncio.run(run_pipeline(remediation_plan)),
+                            daemon=True,
+                        ).start()
+                        log.info("remediation pipeline started: %s", remediation_plan.id)
             except Exception:
                 log.exception("remediation planner failed")
         post_to_slack(payload, report)

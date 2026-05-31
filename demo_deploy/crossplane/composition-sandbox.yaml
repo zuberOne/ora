@@ -1,0 +1,229 @@
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: sandbox-environment
+  labels:
+    crossplane.io/xrd: xsandboxenvironments.ora.dev
+spec:
+  compositeTypeRef:
+    apiVersion: ora.dev/v1alpha1
+    kind: XSandboxEnvironment
+  mode: Pipeline
+  pipeline:
+    - step: patch-and-transform
+      functionRef:
+        name: function-patch-and-transform
+      input:
+        apiVersion: pt.fn.crossplane.io/v1beta1
+        kind: Resources
+        resources:
+
+          # -----------------------------------------------------------------
+          # 1. Namespace: <sandboxName>-sandbox
+          # -----------------------------------------------------------------
+          - name: sandbox-namespace
+            base:
+              apiVersion: kubernetes.crossplane.io/v1alpha2
+              kind: Object
+              spec:
+                forProvider:
+                  manifest:
+                    apiVersion: v1
+                    kind: Namespace
+                    metadata:
+                      name: placeholder
+                      labels:
+                        ora.dev/sandbox: "true"
+            patches:
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.sandboxName
+                toFieldPath: spec.forProvider.manifest.metadata.name
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-sandbox"
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.sandboxName
+                toFieldPath: metadata.name
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-sandbox-namespace"
+
+          # -----------------------------------------------------------------
+          # 2a. ResourceQuota — small tier (pods=10, cpu=500m, mem=512Mi)
+          # -----------------------------------------------------------------
+          - name: resource-quota-small
+            base:
+              apiVersion: kubernetes.crossplane.io/v1alpha2
+              kind: Object
+              spec:
+                forProvider:
+                  manifest:
+                    apiVersion: v1
+                    kind: ResourceQuota
+                    metadata:
+                      name: sandbox-quota
+                      namespace: placeholder
+                    spec:
+                      hard:
+                        pods: "10"
+                        requests.cpu: "500m"
+                        requests.memory: "512Mi"
+            patches:
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.sandboxName
+                toFieldPath: spec.forProvider.manifest.metadata.namespace
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-sandbox"
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.sandboxName
+                toFieldPath: metadata.name
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-sandbox-quota-small"
+              # Pause this resource when resourceQuota == medium
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.resourceQuota
+                toFieldPath: metadata.annotations[crossplane.io/paused]
+                transforms:
+                  - type: map
+                    map:
+                      small: "false"
+                      medium: "true"
+
+          # -----------------------------------------------------------------
+          # 2b. ResourceQuota — medium tier (pods=20, cpu=1, mem=1Gi)
+          # -----------------------------------------------------------------
+          - name: resource-quota-medium
+            base:
+              apiVersion: kubernetes.crossplane.io/v1alpha2
+              kind: Object
+              spec:
+                forProvider:
+                  manifest:
+                    apiVersion: v1
+                    kind: ResourceQuota
+                    metadata:
+                      name: sandbox-quota-medium
+                      namespace: placeholder
+                    spec:
+                      hard:
+                        pods: "20"
+                        requests.cpu: "1"
+                        requests.memory: "1Gi"
+            patches:
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.sandboxName
+                toFieldPath: spec.forProvider.manifest.metadata.namespace
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-sandbox"
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.sandboxName
+                toFieldPath: metadata.name
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-sandbox-quota-medium"
+              # Pause this resource when resourceQuota == small
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.resourceQuota
+                toFieldPath: metadata.annotations[crossplane.io/paused]
+                transforms:
+                  - type: map
+                    map:
+                      small: "true"
+                      medium: "false"
+
+          # -----------------------------------------------------------------
+          # 3. ServiceAccount: sandbox-sa in the sandbox namespace
+          # -----------------------------------------------------------------
+          - name: sandbox-service-account
+            base:
+              apiVersion: kubernetes.crossplane.io/v1alpha2
+              kind: Object
+              spec:
+                forProvider:
+                  manifest:
+                    apiVersion: v1
+                    kind: ServiceAccount
+                    metadata:
+                      name: sandbox-sa
+                      namespace: placeholder
+            patches:
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.sandboxName
+                toFieldPath: spec.forProvider.manifest.metadata.namespace
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-sandbox"
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.sandboxName
+                toFieldPath: metadata.name
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-sandbox-sa"
+
+          # -----------------------------------------------------------------
+          # 4. RoleBinding: sandbox-admin -> edit ClusterRole for sandbox-sa
+          # -----------------------------------------------------------------
+          - name: sandbox-rolebinding
+            base:
+              apiVersion: kubernetes.crossplane.io/v1alpha2
+              kind: Object
+              spec:
+                forProvider:
+                  manifest:
+                    apiVersion: rbac.authorization.k8s.io/v1
+                    kind: RoleBinding
+                    metadata:
+                      name: sandbox-admin
+                      namespace: placeholder
+                    subjects:
+                      - kind: ServiceAccount
+                        name: sandbox-sa
+                        namespace: placeholder
+                    roleRef:
+                      kind: ClusterRole
+                      name: edit
+                      apiGroup: rbac.authorization.k8s.io
+            patches:
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.sandboxName
+                toFieldPath: spec.forProvider.manifest.metadata.namespace
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-sandbox"
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.sandboxName
+                toFieldPath: spec.forProvider.manifest.subjects[0].namespace
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-sandbox"
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.sandboxName
+                toFieldPath: metadata.name
+                transforms:
+                  - type: string
+                    string:
+                      type: Format
+                      fmt: "%s-sandbox-rolebinding"
