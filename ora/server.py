@@ -533,7 +533,7 @@ async def get_report(filename: str) -> HTMLResponse:
     )
 
     # Runbook references — link path part to GitHub
-    _RUNBOOK_BASE = "https://github.com/HerodotusDev/emergency-rescue/blob/main/runbooks"
+    _RUNBOOK_BASE = "https://github.com/zuberOne/ora/blob/master/runbooks"
 
     def _runbook_item(ref: str) -> str:
         # ref format: "k8s/deployment-down — Step 4b (...)"
