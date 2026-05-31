@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from ora.agent import run_triage, save_report
 from ora.alertmanager import AlertmanagerWebhook
 from ora.config import settings
+from ora.remediation import run_remediation_planner, save_remediation
 from ora.slack import post_to_slack
 
 app = FastAPI(title="Ora", version="0.1.0")
@@ -332,6 +333,150 @@ async def clear_reports():
     return RedirectResponse(url="/reports", status_code=303)
 
 
+_STATUS_COLOR = {
+    "pending": "#eab308",
+    "approved": "#22c55e",
+    "rejected": "#ef4444",
+}
+
+
+@app.get("/remediations", response_class=HTMLResponse)
+async def list_remediations_ui() -> HTMLResponse:
+    from ora.remediation import list_remediations
+    plans = list_remediations()
+
+    rows = []
+    for p in plans:
+        ts = _escape(p.created_at)
+        alert = _escape(p.alert_name)
+        action = _escape(p.action_summary)
+        status_color = _STATUS_COLOR.get(p.status, "#737373")
+        status_badge = f'<span class="badge" style="background:{status_color}">{p.status.upper()}</span>'
+        rows.append(
+            f"""<tr>
+              <td class="ts">{ts}</td>
+              <td><a href="/remediations/{_escape(p.id)}">{alert}</a></td>
+              <td class="cause">{action}</td>
+              <td>{_confidence_badge(p.confidence)}</td>
+              <td>{status_badge}</td>
+            </tr>"""
+        )
+
+    rows_html = (
+        "\n".join(rows)
+        if rows
+        else '<tr><td colspan="5" style="color:#555;padding:20px">No remediation plans found.</td></tr>'
+    )
+    count = len(rows)
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Ora — Remediations</title>
+<style>{_BASE_STYLE}</style>
+</head>
+<body>
+<span class="logo">{_ASCII_LOGO}</span>
+<div class="toolbar">
+  <h1>Remediation Plans <span style="color:#555;font-size:0.9rem">({count})</span></h1>
+</div>
+<table>
+  <thead><tr>
+    <th>Timestamp</th><th>Alert</th><th>Action</th><th>Confidence</th><th>Status</th>
+  </tr></thead>
+  <tbody>{rows_html}</tbody>
+</table>
+</body></html>"""
+    return HTMLResponse(content=html)
+
+
+@app.get("/remediations/{plan_id}", response_class=HTMLResponse)
+async def get_remediation_ui(plan_id: str) -> HTMLResponse:
+    if "/" in plan_id or "\\" in plan_id or plan_id.startswith("."):
+        raise HTTPException(status_code=400, detail="Invalid plan id")
+
+    from ora.remediation import load_remediation
+    plan = load_remediation(plan_id)
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Remediation plan not found")
+
+    status_color = _STATUS_COLOR.get(plan.status, "#737373")
+    status_badge = f'<span class="badge" style="background:{status_color}">{plan.status.upper()}</span>'
+
+    action_buttons = ""
+    if plan.status == "pending":
+        action_buttons = f"""
+<div style="margin-top:1rem;display:flex;gap:12px">
+  <form method="post" action="/remediations/{_escape(plan_id)}/approve">
+    <button class="feedback-btn accurate" type="submit">&#10003; Approve</button>
+  </form>
+  <form method="post" action="/remediations/{_escape(plan_id)}/reject">
+    <button class="feedback-btn inaccurate" type="submit">&#10007; Reject</button>
+  </form>
+</div>"""
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Ora — Remediation {_escape(plan_id[:8])}</title>
+<style>{_BASE_STYLE}</style>
+</head>
+<body>
+<a class="back" href="/remediations">← All remediations</a>
+<h1>{_escape(plan.alert_name)}</h1>
+<div style="margin-bottom:1rem">
+  <span class="ts">{_escape(plan.created_at)}</span>&nbsp;&nbsp;
+  {_confidence_badge(plan.confidence)}&nbsp;&nbsp;{status_badge}
+</div>
+
+<h2>Action Summary</h2>
+<div class="card">{_escape(plan.action_summary)}</div>
+
+<h2>Staging Namespace</h2>
+<div class="card">{_escape(plan.staging_namespace)}</div>
+
+<h2>Claim YAML</h2>
+<div class="card"><pre>{_escape(plan.claim_yaml)}</pre></div>
+
+<h2>Rollback YAML</h2>
+<div class="card"><pre>{_escape(plan.rollback_yaml)}</pre></div>
+
+{action_buttons}
+</body></html>"""
+    return HTMLResponse(content=html)
+
+
+@app.post("/remediations/{plan_id}/approve")
+async def approve_remediation(plan_id: str) -> RedirectResponse:
+    if "/" in plan_id or "\\" in plan_id or plan_id.startswith("."):
+        raise HTTPException(status_code=400, detail="Invalid plan id")
+
+    from ora.remediation import load_remediation, save_remediation
+    plan = load_remediation(plan_id)
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Remediation plan not found")
+
+    plan.approved = True
+    plan.status = "approved"
+    save_remediation(plan)
+    log.info("remediation plan approved: %s", plan_id)
+    return RedirectResponse(url=f"/remediations/{plan_id}", status_code=303)
+
+
+@app.post("/remediations/{plan_id}/reject")
+async def reject_remediation(plan_id: str) -> RedirectResponse:
+    if "/" in plan_id or "\\" in plan_id or plan_id.startswith("."):
+        raise HTTPException(status_code=400, detail="Invalid plan id")
+
+    from ora.remediation import load_remediation, save_remediation
+    plan = load_remediation(plan_id)
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Remediation plan not found")
+
+    plan.status = "rejected"
+    save_remediation(plan)
+    log.info("remediation plan rejected: %s", plan_id)
+    return RedirectResponse(url=f"/remediations/{plan_id}", status_code=303)
+
+
 @app.get("/reports/{filename}", response_class=HTMLResponse)
 async def get_report(filename: str) -> HTMLResponse:
     # Prevent path traversal
@@ -505,6 +650,14 @@ def _handle(payload: dict) -> None:
     try:
         report, meta = run_triage(payload)
         save_report(payload, report, meta)
+        if settings.remediation_enabled:
+            try:
+                remediation_plan = run_remediation_planner(report, payload)
+                if remediation_plan:
+                    save_remediation(remediation_plan)
+                    log.info("remediation plan saved: %s", remediation_plan.id)
+            except Exception:
+                log.exception("remediation planner failed")
         post_to_slack(payload, report)
     except Exception:
         log.exception("ora pipeline failed")

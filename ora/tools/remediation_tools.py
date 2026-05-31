@@ -1,0 +1,62 @@
+import json
+import subprocess
+
+from ora.config import settings
+from ora.tools.registry import TOOL_HANDLERS
+
+
+def _run_kubectl(*args: str) -> tuple[str, int]:
+    cmd = ["kubectl"]
+    if settings.kubectl_context:
+        cmd += ["--context", settings.kubectl_context]
+    cmd += list(args)
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+    return result.stdout + result.stderr, result.returncode
+
+
+def list_xrds() -> str:
+    out, rc = _run_kubectl("get", "compositeresourcedefinitions", "-o", "json")
+    if rc != 0:
+        return f"kubectl error: {out.strip()}"
+    try:
+        data = json.loads(out)
+        items = data.get("items", [])
+        if not items:
+            return "no XRDs found"
+        lines = []
+        for item in items:
+            name = item.get("metadata", {}).get("name", "?")
+            spec = item.get("spec", {})
+            group = spec.get("group", "?")
+            kind = spec.get("names", {}).get("kind", "?")
+            conditions = item.get("status", {}).get("conditions", [])
+            cond_type = conditions[0].get("type", "?") if conditions else "?"
+            lines.append(f"{name} — {group}/{kind} — {cond_type}")
+        return "\n".join(lines)
+    except (json.JSONDecodeError, KeyError) as e:
+        return f"parse error: {e}\n{out[:2000]}"
+
+
+def get_claim(kind: str, namespace: str, name: str) -> str:
+    out, rc = _run_kubectl("get", kind, name, "-n", namespace, "-o", "json")
+    if rc != 0:
+        err = out.strip()
+        if "not found" in err.lower():
+            return f"claim {kind}/{name} not found in {namespace}"
+        return f"kubectl error: {err}"
+    try:
+        data = json.loads(out)
+        trimmed = {
+            "spec": data.get("spec", {}),
+            "status": data.get("status", {}),
+        }
+        result = json.dumps(trimmed, indent=2)
+        if len(result) > 4000:
+            result = result[:4000] + "\n[truncated]"
+        return result
+    except (json.JSONDecodeError, KeyError) as e:
+        return f"parse error: {e}\n{out[:2000]}"
+
+
+TOOL_HANDLERS["list_xrds"] = list_xrds
+TOOL_HANDLERS["get_claim"] = get_claim

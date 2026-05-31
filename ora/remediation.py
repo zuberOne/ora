@@ -1,0 +1,269 @@
+import json
+import logging
+import uuid
+from dataclasses import dataclass, field, asdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+import anthropic
+
+from ora.config import settings
+import ora.tools  # noqa: F401 — side-effect: populates TOOL_HANDLERS
+from ora.tools.registry import TOOL_HANDLERS
+
+log = logging.getLogger(__name__)
+
+_REMEDIATION_SYSTEM_PROMPT = """\
+You are Ora's remediation planner for Crossplane-managed infrastructure. A triage
+report has already confirmed a high-confidence root cause. Your job: propose the
+minimal Crossplane claim change that fixes it.
+
+RULES
+1. READ-ONLY investigation. Use list_xrds and get_claim to understand the current
+   state. Use read_repo_file to inspect IaC. Maximum 4 tool calls total.
+2. Propose a single, minimal claim YAML patch — only fields that must change.
+3. Include rollback YAML (the original values to revert if needed).
+4. Stage in a non-production namespace when possible.
+5. When ready, call submit_remediation_plan with the structured plan.
+6. If you cannot determine a safe, minimal fix, call submit_remediation_plan with
+   confidence=low and explain in action_summary.
+7. Never propose kubectl apply, exec, delete, or any destructive operation.\
+"""
+
+_PLANNER_TOOLS = [
+    {
+        "name": "list_xrds",
+        "description": "List all Crossplane CompositeResourceDefinitions in the cluster.",
+        "input_schema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "get_claim",
+        "description": "Read a Crossplane CompositeResourceClaim spec and status.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string"},
+                "namespace": {"type": "string"},
+                "name": {"type": "string"},
+            },
+            "required": ["kind", "namespace", "name"],
+        },
+    },
+    {
+        "name": "read_repo_file",
+        "description": "Read a file or list a directory from the infrastructure k8s repo.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "submit_remediation_plan",
+        "description": (
+            "Submit the final remediation plan. Call exactly once when ready."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action_summary": {"type": "string"},
+                "claim_yaml": {"type": "string"},
+                "staging_namespace": {"type": "string"},
+                "rollback_yaml": {"type": "string"},
+                "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+            },
+            "required": [
+                "action_summary",
+                "claim_yaml",
+                "staging_namespace",
+                "rollback_yaml",
+                "confidence",
+            ],
+        },
+    },
+]
+
+_client: anthropic.Anthropic | None = None
+
+
+def _get_client() -> anthropic.Anthropic:
+    global _client
+    if _client is None:
+        _client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    return _client
+
+
+@dataclass
+class RemediationPlan:
+    id: str
+    created_at: str
+    report_id: str
+    alert_name: str
+    action_summary: str
+    claim_yaml: str
+    staging_namespace: str
+    rollback_yaml: str
+    confidence: str
+    approved: bool = False
+    status: str = "pending"
+    notes: str = ""
+
+
+def _remediations_dir() -> Path:
+    p = Path(settings.reports_dir) / "remediations"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def save_remediation(plan: RemediationPlan) -> Path:
+    path = _remediations_dir() / f"{plan.id}.json"
+    path.write_text(json.dumps(asdict(plan), indent=2))
+    return path
+
+
+def load_remediation(plan_id: str) -> RemediationPlan | None:
+    path = _remediations_dir() / f"{plan_id}.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+        return RemediationPlan(**data)
+    except Exception:
+        log.exception("failed to load remediation %s", plan_id)
+        return None
+
+
+def list_remediations() -> list[RemediationPlan]:
+    plans = []
+    for f in _remediations_dir().glob("*.json"):
+        try:
+            data = json.loads(f.read_text())
+            plans.append(RemediationPlan(**data))
+        except Exception:
+            log.warning("skipping malformed remediation file %s", f.name)
+    plans.sort(key=lambda p: p.created_at, reverse=True)
+    return plans
+
+
+def run_remediation_planner(report: dict, alert_payload: dict) -> RemediationPlan | None:
+    if not settings.remediation_enabled:
+        return None
+    if report.get("confidence") != "high":
+        return None
+
+    alert_name = (
+        alert_payload.get("commonLabels", {}).get("alertname")
+        or alert_payload.get("groupLabels", {}).get("alertname")
+        or "unknown"
+    )
+
+    client = _get_client()
+    messages: list[dict] = [
+        {
+            "role": "user",
+            "content": (
+                "Triage report (high confidence):\n\n"
+                f"```json\n{json.dumps(report, indent=2)}\n```\n\n"
+                "Alert payload:\n\n"
+                f"```json\n{json.dumps(alert_payload, indent=2)}\n```\n\n"
+                "Propose a remediation plan."
+            ),
+        }
+    ]
+
+    try:
+        for iteration in range(4):
+            response = client.messages.create(
+                model=settings.model,
+                max_tokens=4096,
+                system=[
+                    {
+                        "type": "text",
+                        "text": _REMEDIATION_SYSTEM_PROMPT,
+                        "cache_control": {"type": "ephemeral"},
+                    }
+                ],
+                tools=_PLANNER_TOOLS,
+                messages=messages,
+            )
+
+            log.info(
+                "remediation planner iteration=%d stop=%s",
+                iteration,
+                response.stop_reason,
+            )
+
+            if response.stop_reason == "end_turn":
+                log.warning("remediation planner ended without calling submit_remediation_plan")
+                return None
+
+            if response.stop_reason != "tool_use":
+                log.warning("remediation planner unexpected stop_reason: %s", response.stop_reason)
+                return None
+
+            messages.append({"role": "assistant", "content": response.content})
+
+            tool_results = []
+            plan_input: dict | None = None
+
+            for block in response.content:
+                if block.type != "tool_use":
+                    continue
+
+                if block.name == "submit_remediation_plan":
+                    plan_input = block.input  # type: ignore[assignment]
+                    break
+
+                handler = TOOL_HANDLERS.get(block.name)
+                if handler is None:
+                    tool_results.append({
+                        "type": "tool_result",
+                        "tool_use_id": block.id,
+                        "content": f"unknown tool: {block.name}",
+                        "is_error": True,
+                    })
+                    continue
+
+                try:
+                    result = handler(**block.input)
+                except Exception as e:
+                    log.exception("remediation tool %s failed", block.name)
+                    tool_results.append({
+                        "type": "tool_result",
+                        "tool_use_id": block.id,
+                        "content": f"tool error: {type(e).__name__}: {e}",
+                        "is_error": True,
+                    })
+                    continue
+
+                tool_results.append({
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": result if isinstance(result, str) else json.dumps(result),
+                })
+
+            if plan_input is not None:
+                plan = RemediationPlan(
+                    id=uuid.uuid4().hex,
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                    report_id="",
+                    alert_name=alert_name,
+                    action_summary=plan_input.get("action_summary", ""),
+                    claim_yaml=plan_input.get("claim_yaml", ""),
+                    staging_namespace=plan_input.get("staging_namespace", ""),
+                    rollback_yaml=plan_input.get("rollback_yaml", ""),
+                    confidence=plan_input.get("confidence", "low"),
+                )
+                return plan
+
+            if tool_results:
+                messages.append({"role": "user", "content": tool_results})
+
+        log.warning("remediation planner hit max iterations without submit_remediation_plan")
+        return None
+
+    except Exception:
+        log.exception("remediation planner failed")
+        return None

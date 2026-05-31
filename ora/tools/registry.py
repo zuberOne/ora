@@ -186,6 +186,24 @@ TOOLS: list[dict] = [
         },
     },
     {
+        "name": "list_xrds",
+        "description": "List all Crossplane CompositeResourceDefinitions in the cluster. Use to understand what infrastructure types are available for remediation.",
+        "input_schema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "get_claim",
+        "description": "Read a Crossplane CompositeResourceClaim spec and status.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "description": "Claim kind, e.g. XPostgreSQLInstance"},
+                "namespace": {"type": "string"},
+                "name": {"type": "string"},
+            },
+            "required": ["kind", "namespace", "name"],
+        },
+    },
+    {
         "name": "submit_report",
         "description": (
             "Submit the final triage report and end the investigation. "

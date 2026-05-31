@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     reports_dir: str = str(Path(__file__).parent.parent / "reports")
     beacon_api_url: str = ""
     kubectl_context: str = "minikube"
+    remediation_enabled: bool = False
     dedup_window_minutes: int = 30
     max_tool_iterations: int = 8
     model: str = "claude-opus-4-8"
