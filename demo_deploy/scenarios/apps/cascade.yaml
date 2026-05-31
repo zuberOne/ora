@@ -12,7 +12,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/zuberOne/ora.git
-    targetRevision: main
+    targetRevision: master
     path: demo_deploy/scenarios/manifests/cascade
   destination:
     server: https://kubernetes.default.svc
