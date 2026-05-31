@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(rm *)",
+      "Bash(rm -r*)",
+      "Bash(rmdir*)",
+      "Bash(shred*)",
+      "Bash(gcloud*)",
+      "Bash(gsutil*)",
+      "Bash(git push*)",
+      "Bash(git commit*)",
+      "Bash(git add*)",
+      "Bash(git reset*)",
+      "Bash(git rebase*)",
+      "Bash(git checkout*)",
+      "Bash(git branch -D*)",
+      "Bash(minikube delete*)",
+      "Bash(hero *)",
+      "Bash(h *)",
+      "Bash(dd *)",
+      "Bash(> /*)",
+      "Bash(chmod -R*)"
+    ]
+  }
+}
