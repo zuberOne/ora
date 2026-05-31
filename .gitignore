@@ -6,5 +6,6 @@ __pycache__/
 *.egg-info/
 dist/
 .DS_Store
+CLAUDE.md
 docs/
 reports/
