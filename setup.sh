@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Ora full-stack setup — runs after `minikube start`
+# Usage:
+#   ./setup.sh                   # basic setup
+#   GH_PAT=ghp_... ./setup.sh    # also add private GitHub repo to ArgoCD
+set -euo pipefail
+
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
+info()    { echo -e "${CYAN}▶ $*${NC}"; }
+ok()      { echo -e "${GREEN}✓ $*${NC}"; }
+warn()    { echo -e "${YELLOW}⚠ $*${NC}"; }
+die()     { echo -e "${RED}✗ $*${NC}"; exit 1; }
+
+ARGOCD_NS=argocd
+ARGOCD_PORT=44380                   # local port for ArgoCD port-forward
+ARGOCD_INSTALL_URL=https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+MINIKUBE_IP=$(minikube ip 2>/dev/null || echo "192.168.49.2")
+PF_PID=""
+
+cleanup() { [[ -n "$PF_PID" ]] && kill "$PF_PID" 2>/dev/null || true; }
+trap cleanup EXIT
+
+set_env_if_missing() {
+  local key="$1" val="$2"
+  if grep -q "^${key}=" .env 2>/dev/null; then
+    warn "$key already set in .env — skipping"
+  else
+    echo "${key}=${val}" >> .env
+    ok "set $key"
+  fi
+}
+
+# ── 0. Preflight ───────────────────────────────────────────────────────────────
+info "Checking prerequisites"
+for cmd in minikube kubectl argocd python3; do
+  command -v "$cmd" &>/dev/null || die "required command not found: $cmd"
+done
+minikube status | grep -q "Running" || die "minikube is not running — run: minikube start --cpus 4 --memory 8192"
+ok "minikube running at $MINIKUBE_IP"
+
+# ── 1. ArgoCD ──────────────────────────────────────────────────────────────────
+info "Installing ArgoCD"
+kubectl get namespace "$ARGOCD_NS" &>/dev/null || kubectl create namespace "$ARGOCD_NS"
+kubectl apply -n "$ARGOCD_NS" -f "$ARGOCD_INSTALL_URL" --server-side 2>&1 | tail -3
+info "Waiting for ArgoCD server to be ready (up to 3 min)"
+kubectl rollout status deployment/argocd-server -n "$ARGOCD_NS" --timeout=180s
+ok "ArgoCD ready"
+
+# ── 2. ArgoCD login ────────────────────────────────────────────────────────────
+info "Port-forwarding ArgoCD on localhost:${ARGOCD_PORT}"
+kubectl port-forward svc/argocd-server -n "$ARGOCD_NS" "${ARGOCD_PORT}:443" &>/dev/null &
+PF_PID=$!
+sleep 4   # give port-forward a moment to establish
+
+ARGOCD_PASS=$(kubectl -n "$ARGOCD_NS" get secret argocd-initial-admin-secret \
+  -o jsonpath="{.data.password}" 2>/dev/null | base64 -d || echo "")
+
+if [[ -z "$ARGOCD_PASS" ]]; then
+  warn "argocd-initial-admin-secret not found — password may have been changed"
+  read -rsp "Enter ArgoCD admin password: " ARGOCD_PASS; echo
+fi
+
+argocd login "localhost:${ARGOCD_PORT}" \
+  --username admin --password "$ARGOCD_PASS" --insecure --grpc-web
+ok "logged in to ArgoCD"
+
+# ── 3. ArgoCD API token for Ora ────────────────────────────────────────────────
+info "Generating ArgoCD API token"
+# Enable apiKey capability on admin account (idempotent)
+kubectl patch configmap argocd-cm -n "$ARGOCD_NS" \
+  --patch '{"data":{"accounts.admin":"apiKey,login"}}' &>/dev/null || true
+sleep 3   # wait for config reload
+
+ARGOCD_TOKEN=$(argocd account generate-token --account admin 2>/dev/null || echo "")
+if [[ -z "$ARGOCD_TOKEN" ]]; then
+  warn "Could not auto-generate ArgoCD token — you can add it manually:"
+  warn "  argocd account generate-token --account admin"
+else
+  ok "ArgoCD token generated"
+fi
+
+# ── 4. Optional: add private GitHub repo ──────────────────────────────────────
+if [[ -n "${GH_PAT:-}" ]]; then
+  info "Adding GitHub repo credentials to ArgoCD"
+  argocd repo add https://github.com/zuberOne/ora.git \
+    --username zuberOne --password "$GH_PAT" || warn "repo add failed (may already exist)"
+  ok "GitHub repo added"
+else
+  warn "GH_PAT not set — skipping repo credential (only needed for private repos)"
+fi
+
+# ── 5. Deploy monitoring stack ────────────────────────────────────────────────
+info "Applying monitoring app-of-apps (Prometheus + Alertmanager + Loki + Promtail)"
+kubectl apply -f demo_deploy/argocd-apps/monitoring.yaml
+kubectl apply -f demo_deploy/kubernetes/prometheus-nodeport.yaml
+kubectl apply -f demo_deploy/kubernetes/loki-nodeport.yaml
+
+# ── 6. Deploy demo scenarios ──────────────────────────────────────────────────
+info "Applying ora-demo app-of-apps (broken workload scenarios)"
+kubectl apply -f demo_deploy/argocd-apps/ora-demo.yaml
+
+# ── 7. Apply RBAC for Ora ─────────────────────────────────────────────────────
+if [[ -f demo_deploy/kubernetes/rbac.yaml ]]; then
+  info "Applying Ora RBAC"
+  kubectl apply -f demo_deploy/kubernetes/rbac.yaml
+fi
+
+# ── 8. Wait for apps to sync ──────────────────────────────────────────────────
+info "Waiting for ArgoCD apps to sync (up to 5 min)"
+for app in monitoring-stack ora-demo; do
+  echo -n "  waiting for $app"
+  for _ in $(seq 1 30); do
+    status=$(argocd app get "$app" --grpc-web 2>/dev/null | grep "Sync Status:" | awk '{print $3}' || echo "Unknown")
+    if [[ "$status" == "Synced" ]]; then echo " ✓"; break; fi
+    echo -n "."; sleep 10
+  done
+done
+ok "apps synced"
+
+# ── 9. .env setup ─────────────────────────────────────────────────────────────
+info "Configuring .env"
+[[ -f .env ]] || cp .env.example .env
+
+set_env_if_missing "ORA_PROMETHEUS_URL" "http://${MINIKUBE_IP}:30090"
+set_env_if_missing "ORA_LOKI_URL"       "http://${MINIKUBE_IP}:30300"
+set_env_if_missing "ORA_ARGOCD_URL"     "https://localhost:${ARGOCD_PORT}"
+[[ -n "$ARGOCD_TOKEN" ]] && set_env_if_missing "ORA_ARGOCD_TOKEN" "$ARGOCD_TOKEN"
+set_env_if_missing "ORA_KUBECTL_CONTEXT" "minikube"
+
+# ── 10. Python venv ───────────────────────────────────────────────────────────
+info "Setting up Python virtualenv"
+if [[ ! -d .venv ]]; then
+  python3 -m venv .venv
+  .venv/bin/python -m pip install -e . -q
+  ok "virtualenv created and dependencies installed"
+else
+  ok "virtualenv already exists"
+fi
+
+# ── Summary ───────────────────────────────────────────────────────────────────
+echo
+echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+echo -e "${GREEN}  Ora stack ready${NC}"
+echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+echo
+echo "  Prometheus   http://${MINIKUBE_IP}:30090"
+echo "  Loki         http://${MINIKUBE_IP}:30300"
+echo "  ArgoCD UI    https://localhost:${ARGOCD_PORT}  (admin / see .env or argocd-initial-admin-secret)"
+echo
+echo -e "${YELLOW}Still required in .env:${NC}"
+echo "  ORA_ANTHROPIC_API_KEY  — get from console.anthropic.com"
+echo
+echo -e "${YELLOW}Optional in .env:${NC}"
+echo "  ORA_GITHUB_TOKEN       — fine-grained PAT, Contents: read-only"
+echo "  ORA_SLACK_WEBHOOK_URL  — for Slack notifications"
+echo
+echo "Start Ora:"
+echo "  source .venv/bin/activate"
+echo "  python -m ora.server"
+echo
+echo "Run a test:"
+echo "  python scripts/test_run.py --crashloop"
+echo "  open http://localhost:8080/reports"
