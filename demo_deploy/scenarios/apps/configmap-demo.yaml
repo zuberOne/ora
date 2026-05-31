@@ -1,0 +1,22 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ora-demo-configmap-demo
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/zuberOne/ora.git
+    targetRevision: master
+    path: demo_deploy/scenarios/manifests/configmap-demo
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ora-test
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: false   # intentional: don't auto-recreate ConfigMap when deleted for demo
+    syncOptions:
+      - CreateNamespace=true

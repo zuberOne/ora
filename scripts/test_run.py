@@ -199,18 +199,59 @@ CASCADE_ALERT = {
 }
 
 
+CONFIGMAP_ALERT = {
+    "receiver": "ora",
+    "status": "firing",
+    "alerts": [
+        {
+            "status": "firing",
+            "labels": {
+                "alertname": "DemoAppDown",
+                "severity": "page",
+                "namespace": "ora-test",
+                "deployment": "demo-app",
+            },
+            "annotations": {
+                "summary": "demo-app has 0 ready replicas",
+                "description": (
+                    "Deployment demo-app in namespace ora-test has had 0 ready replicas for 30 seconds. "
+                    "Pods are crash-looping with exit code 1. "
+                    "Most likely cause: ConfigMap demo-app-config was deleted or is missing. "
+                    "Check pod logs and events for: \"config file not found: /config/settings.yaml\""
+                ),
+            },
+            "startsAt": "2026-05-31T10:00:00Z",
+            "endsAt": "0001-01-01T00:00:00Z",
+            "generatorURL": "http://localhost:9090/graph?expr=kube_deployment_status_replicas_ready",
+            "fingerprint": "configmap001",
+        }
+    ],
+    "groupLabels": {"alertname": "DemoAppDown"},
+    "commonLabels": {
+        "alertname": "DemoAppDown",
+        "severity": "page",
+        "namespace": "ora-test",
+    },
+    "commonAnnotations": {"summary": "demo-app has 0 ready replicas"},
+    "externalURL": "http://alertmanager:9093",
+    "version": "4",
+    "groupKey": '{}:{alertname="DemoAppDown"}',
+}
+
+
 SCENARIOS = {
     "broken":    (LIVE_ALERT,      "LIVE — BrokenWorkerDown (ImagePullBackOff)"),
     "fake":      (FAKE_ALERT,      "FAKE — HighRabbitMQQueueDepth (no infra needed)"),
     "crashloop": (CRASHLOOP_ALERT, "LIVE — CrashWorkerCrashLooping (exit 1 + logs)"),
     "cascade":   (CASCADE_ALERT,   "LIVE — FakePostgresDown + FakeAppCrashLooping (dependency cascade)"),
+    "configmap": (CONFIGMAP_ALERT, "LIVE — DemoAppDown (missing ConfigMap demo-app-config)"),
 }
 
 
 def main():
     # Pick scenario from args: --fake, --crashloop, --cascade, default broken
     scenario = "broken"
-    for flag in ("fake", "crashloop", "cascade"):
+    for flag in ("fake", "crashloop", "cascade", "configmap"):
         if f"--{flag}" in sys.argv:
             scenario = flag
             break

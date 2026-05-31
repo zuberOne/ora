@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-app
+  namespace: ora-test
+  labels:
+    app: demo-app
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: demo-app
+  template:
+    metadata:
+      labels:
+        app: demo-app
+    spec:
+      containers:
+        - name: demo-app
+          image: busybox:1.36
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              if [ ! -f /config/settings.yaml ]; then
+                echo "FATAL: config file not found: /config/settings.yaml" >&2
+                echo "Cannot start demo-app without configuration. Check ConfigMap demo-app-config." >&2
+                exit 1
+              fi
+              echo "Config loaded successfully from /config/settings.yaml"
+              echo "demo-app running (pid $$)"
+              sleep infinity
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+          resources:
+            requests:
+              memory: 16Mi
+              cpu: 10m
+            limits:
+              memory: 32Mi
+              cpu: 50m
+      volumes:
+        - name: config
+          configMap:
+            name: demo-app-config

@@ -1,0 +1,24 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: demo-app-alerts
+  namespace: ora-test
+  labels:
+    release: kube-prom
+spec:
+  groups:
+    - name: demo-app
+      rules:
+        - alert: DemoAppDown
+          expr: kube_deployment_status_replicas_ready{namespace="ora-test", deployment="demo-app"} == 0
+          for: 30s
+          labels:
+            severity: page
+            namespace: ora-test
+          annotations:
+            summary: "demo-app has 0 ready replicas"
+            description: >
+              Deployment demo-app in namespace ora-test has had 0 ready replicas for 30 seconds.
+              Pods are crash-looping with exit code 1.
+              Most likely cause: ConfigMap demo-app-config was deleted or is missing.
+              Check pod logs and events for: "config file not found: /config/settings.yaml"
