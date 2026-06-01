@@ -69,9 +69,9 @@ class TestRunPipeline:
             stack.enter_context(patch("ora.tools.remediation_tools.seed_sandbox", return_value="seeded"))
             stack.enter_context(patch("ora.agents.verifier.assert_repro_broken", return_value=True))
             stack.enter_context(patch("ora.agents.verifier.verify_sandbox",
-                return_value=VerificationResult(healthy=True, confidence=0.95, reason="pods running")))
+                return_value=(VerificationResult(healthy=True, confidence=0.95, reason="pods running"), {})))
             stack.enter_context(patch("ora.agents.decision.decide",
-                return_value=DecisionResult(action="promote", rationale="healthy", confidence=0.95)))
+                return_value=(DecisionResult(action="promote", rationale="healthy", confidence=0.95), {})))
             stack.enter_context(patch("ora.gitops.open_remediation_pr", return_value="/tmp/pr-body.md"))
             stack.enter_context(patch("ora.remediation_pipeline._cleanup_sandbox"))
             stack.enter_context(patch("ora.remediation.save_remediation"))
@@ -107,9 +107,9 @@ class TestRunPipeline:
             stack.enter_context(patch("ora.tools.remediation_tools.seed_sandbox", return_value="seeded"))
             stack.enter_context(patch("ora.agents.verifier.assert_repro_broken", return_value=True))
             stack.enter_context(patch("ora.agents.verifier.verify_sandbox",
-                return_value=VerificationResult(healthy=True, confidence=0.95, reason="pods running")))
+                return_value=(VerificationResult(healthy=True, confidence=0.95, reason="pods running"), {})))
             stack.enter_context(patch("ora.agents.decision.decide",
-                return_value=DecisionResult(action="promote", rationale="looks good", confidence=0.95)))
+                return_value=(DecisionResult(action="promote", rationale="looks good", confidence=0.95), {})))
             stack.enter_context(patch("ora.gitops.open_remediation_pr", gitops_mock))
             stack.enter_context(patch("ora.remediation_pipeline._cleanup_sandbox"))
             stack.enter_context(patch("ora.remediation.save_remediation"))
@@ -127,9 +127,9 @@ class TestRunPipeline:
              patch("ora.tools.remediation_tools.wait_for_ready", return_value="timeout"), \
              patch("ora.agents.verifier.assert_repro_broken", return_value=True), \
              patch("ora.agents.verifier.verify_sandbox",
-                   return_value=VerificationResult(healthy=False, confidence=0.1, reason="pods not ready")), \
+                   return_value=(VerificationResult(healthy=False, confidence=0.1, reason="pods not ready"), {})), \
              patch("ora.agents.decision.decide",
-                   return_value=DecisionResult(action="rollback", rationale="not recovered", confidence=0.9)), \
+                   return_value=(DecisionResult(action="rollback", rationale="not recovered", confidence=0.9), {})), \
              patch("ora.remediation_pipeline._cleanup_sandbox"), \
              patch("ora.remediation.save_remediation"):
             result = _run(__import__("ora.remediation_pipeline", fromlist=["run_pipeline"]).run_pipeline(plan))
@@ -165,9 +165,9 @@ class TestRunPipeline:
              patch("ora.tools.remediation_tools.wait_for_ready", return_value="ready"), \
              patch("ora.agents.verifier.assert_repro_broken", return_value=True), \
              patch("ora.agents.verifier.verify_sandbox",
-                   return_value=VerificationResult(healthy=True, confidence=0.5, reason="ambiguous")), \
+                   return_value=(VerificationResult(healthy=True, confidence=0.5, reason="ambiguous"), {})), \
              patch("ora.agents.decision.decide",
-                   return_value=DecisionResult(action="escalate", rationale="needs human review", confidence=0.5)), \
+                   return_value=(DecisionResult(action="escalate", rationale="needs human review", confidence=0.5), {})), \
              patch("ora.remediation_pipeline._cleanup_sandbox", destroy_mock), \
              patch("ora.remediation.save_remediation"):
             result = _run(__import__("ora.remediation_pipeline", fromlist=["run_pipeline"]).run_pipeline(plan))
@@ -228,9 +228,9 @@ class TestRunPipeline:
              patch("ora.tools.remediation_tools.wait_for_ready", return_value="ready"), \
              patch("ora.agents.verifier.assert_repro_broken", return_value=True), \
              patch("ora.agents.verifier.verify_sandbox",
-                   return_value=VerificationResult(healthy=True, confidence=0.95, reason="pods running")), \
+                   return_value=(VerificationResult(healthy=True, confidence=0.95, reason="pods running"), {})), \
              patch("ora.agents.decision.decide",
-                   return_value=DecisionResult(action="promote", rationale="healthy", confidence=0.95)), \
+                   return_value=(DecisionResult(action="promote", rationale="healthy", confidence=0.95), {})), \
              patch("ora.gitops.open_remediation_pr", return_value="/tmp/pr.md"), \
              patch("ora.remediation_pipeline._cleanup_sandbox"), \
              patch("ora.remediation.save_remediation"):
@@ -249,9 +249,9 @@ class TestRunPipeline:
              patch("ora.tools.remediation_tools.wait_for_ready", return_value="ready"), \
              patch("ora.agents.verifier.assert_repro_broken", return_value=True), \
              patch("ora.agents.verifier.verify_sandbox",
-                   return_value=VerificationResult(healthy=True, confidence=0.95, reason="pods running")), \
+                   return_value=(VerificationResult(healthy=True, confidence=0.95, reason="pods running"), {})), \
              patch("ora.agents.decision.decide",
-                   return_value=DecisionResult(action="promote", rationale="healthy", confidence=0.95)), \
+                   return_value=(DecisionResult(action="promote", rationale="healthy", confidence=0.95), {})), \
              patch("ora.gitops.open_remediation_pr", return_value="/tmp/pr.md"), \
              patch("ora.remediation_pipeline._cleanup_sandbox"), \
              patch("ora.remediation.save_remediation"):
@@ -268,9 +268,9 @@ class TestRunPipeline:
              patch("ora.tools.remediation_tools.wait_for_ready", return_value="ready"), \
              patch("ora.agents.verifier.assert_repro_broken", return_value=False), \
              patch("ora.agents.verifier.verify_sandbox",
-                   return_value=VerificationResult(healthy=False, confidence=0.3, reason="ambiguous")), \
+                   return_value=(VerificationResult(healthy=False, confidence=0.3, reason="ambiguous"), {})), \
              patch("ora.agents.decision.decide",
-                   return_value=DecisionResult(action="escalate", rationale="uncertain", confidence=0.4)), \
+                   return_value=(DecisionResult(action="escalate", rationale="uncertain", confidence=0.4), {})), \
              patch("ora.remediation_pipeline._cleanup_sandbox"), \
              patch("ora.remediation.save_remediation"):
             result = _run(run_pipeline(plan))
@@ -304,9 +304,9 @@ class TestRunPipeline:
              patch("ora.tools.remediation_tools.wait_for_ready", return_value="ready"), \
              patch("ora.agents.verifier.assert_repro_broken", return_value=True), \
              patch("ora.agents.verifier.verify_sandbox",
-                   return_value=VerificationResult(healthy=True, confidence=0.95, reason="pods running")), \
+                   return_value=(VerificationResult(healthy=True, confidence=0.95, reason="pods running"), {})), \
              patch("ora.agents.decision.decide",
-                   return_value=DecisionResult(action="promote", rationale="healthy", confidence=0.95)), \
+                   return_value=(DecisionResult(action="promote", rationale="healthy", confidence=0.95), {})), \
              patch("ora.gitops.open_remediation_pr", return_value="/tmp/audit-pr.md"), \
              patch("ora.remediation_pipeline._cleanup_sandbox"), \
              patch("ora.remediation.save_remediation"):

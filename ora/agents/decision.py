@@ -44,9 +44,10 @@ _DECISION_TOOLS = [
     },
 ]
 
-def decide(plan_summary: str, verification: VerificationResult) -> DecisionResult:
-    """Run DecisionAgent. Returns DecisionResult."""
+def decide(plan_summary: str, verification: VerificationResult) -> tuple[DecisionResult, dict]:
+    """Run DecisionAgent. Returns (DecisionResult, usage_dict)."""
     client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    _usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
 
     prompt = (
         f"Remediation plan: {plan_summary}\n\n"
@@ -69,6 +70,11 @@ def decide(plan_summary: str, verification: VerificationResult) -> DecisionResul
             messages=[{"role": "user", "content": prompt}],
         )
 
+        _usage["input_tokens"] += getattr(response.usage, "input_tokens", 0)
+        _usage["output_tokens"] += getattr(response.usage, "output_tokens", 0)
+        _usage["cache_read_tokens"] += getattr(response.usage, "cache_read_input_tokens", 0)
+        _usage["cache_write_tokens"] += getattr(response.usage, "cache_creation_input_tokens", 0)
+
         # Look for submit_decision tool_use block
         for block in response.content:
             if block.type == "tool_use" and block.name == "submit_decision":
@@ -90,12 +96,12 @@ def decide(plan_summary: str, verification: VerificationResult) -> DecisionResul
                     action=action,
                     rationale=rationale,
                     confidence=confidence,
-                )
+                ), _usage
 
         # No tool_use block found
         log.warning("decision agent response has no tool_use block")
-        return DecisionResult(action="escalate", rationale="no tool_use block in response", confidence=0.0)
+        return DecisionResult(action="escalate", rationale="no tool_use block in response", confidence=0.0), _usage
 
     except Exception as e:
         log.warning("decision agent failed: %s", e)
-        return DecisionResult(action="escalate", rationale=f"error: {str(e)[:200]}", confidence=0.0)
+        return DecisionResult(action="escalate", rationale=f"error: {str(e)[:200]}", confidence=0.0), _usage

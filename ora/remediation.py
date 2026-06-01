@@ -13,6 +13,17 @@ from ora.tools.registry import TOOL_HANDLERS
 
 log = logging.getLogger(__name__)
 
+# Per-million token prices (Opus 4.8 / Sonnet 4.6 / Haiku 4.5 — blended approximation)
+_COST_PER_M = {"input": 15.0, "output": 75.0, "cache_read": 1.50, "cache_write": 3.75}
+
+def _compute_cost(u: dict) -> float:
+    return round((
+        u.get("input_tokens", 0) * _COST_PER_M["input"]
+        + u.get("output_tokens", 0) * _COST_PER_M["output"]
+        + u.get("cache_read_tokens", 0) * _COST_PER_M["cache_read"]
+        + u.get("cache_write_tokens", 0) * _COST_PER_M["cache_write"]
+    ) / 1_000_000, 6)
+
 _REMEDIATION_SYSTEM_PROMPT = """\
 You are Ora's remediation planner for Crossplane-managed infrastructure. A triage
 report has already confirmed a high-confidence root cause. Your job: propose the
@@ -130,6 +141,7 @@ class RemediationPlan:
     notes: str = ""
     pr_url: str = ""            # local PR-body artifact path (GitOps Phase 4)
     audit: dict = field(default_factory=dict)  # structured audit trail
+    cost: dict = field(default_factory=dict)   # token usage + USD cost per agent phase
 
 
 def _remediations_dir() -> Path:
@@ -181,6 +193,15 @@ def run_remediation_planner(report: dict, alert_payload: dict) -> RemediationPla
     )
 
     client = _get_client()
+    _planner_tokens = {"input_tokens": 0, "output_tokens": 0,
+                       "cache_read_tokens": 0, "cache_write_tokens": 0}
+
+    def _accum(usage):
+        _planner_tokens["input_tokens"] += getattr(usage, "input_tokens", 0)
+        _planner_tokens["output_tokens"] += getattr(usage, "output_tokens", 0)
+        _planner_tokens["cache_read_tokens"] += getattr(usage, "cache_read_input_tokens", 0)
+        _planner_tokens["cache_write_tokens"] += getattr(usage, "cache_creation_input_tokens", 0)
+
     messages: list[dict] = [
         {
             "role": "user",
@@ -210,6 +231,7 @@ def run_remediation_planner(report: dict, alert_payload: dict) -> RemediationPla
                 messages=messages,
             )
 
+            _accum(response.usage)
             log.info(
                 "remediation planner iteration=%d stop=%s",
                 iteration,
@@ -277,6 +299,10 @@ def run_remediation_planner(report: dict, alert_payload: dict) -> RemediationPla
                     rollback_yaml=plan_input.get("rollback_yaml", ""),
                     confidence=plan_input.get("confidence", "low"),
                     target_workload=plan_input.get("target_workload", ""),
+                    cost={
+                        "planner": {**_planner_tokens,
+                                    "usd": _compute_cost(_planner_tokens)},
+                    },
                 )
                 return plan
 

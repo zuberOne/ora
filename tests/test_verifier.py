@@ -205,7 +205,7 @@ class TestVerifySandbox:
         with patch("ora.tools.kubernetes.kubectl_get", return_value=pre_snapshot), \
              patch("ora.agents.verifier.anthropic.Anthropic") as MockClient:
             MockClient.return_value.messages.create.return_value = mock_response
-            result = verify_sandbox("sandbox-ns", "HighCPU", "production")
+            result, _ = verify_sandbox("sandbox-ns", "HighCPU", "production")
 
         assert isinstance(result, VerificationResult)
         assert result.healthy is True
@@ -227,7 +227,7 @@ class TestVerifySandbox:
         with patch("ora.tools.kubernetes.kubectl_get", return_value=pre_snapshot), \
              patch("ora.agents.verifier.anthropic.Anthropic") as MockClient:
             MockClient.return_value.messages.create.return_value = mock_response
-            result = verify_sandbox("sandbox-ns", "SomeAlert", "prod")
+            result, _ = verify_sandbox("sandbox-ns", "SomeAlert", "prod")
 
         # pre-check evidence prepended
         assert result.pod_status.startswith("pre:")
@@ -243,7 +243,7 @@ class TestVerifySandbox:
         with patch("ora.tools.kubernetes.kubectl_get", return_value=pre_snapshot), \
              patch("ora.agents.verifier.anthropic.Anthropic") as MockClient:
             MockClient.return_value.messages.create.return_value = mock_response
-            result = verify_sandbox("sandbox-ns", "Alert", "ns")
+            result, _ = verify_sandbox("sandbox-ns", "Alert", "ns")
 
         assert result.healthy is False
         assert "pre-check snapshot" in result.pod_status
@@ -259,7 +259,7 @@ class TestVerifySandbox:
         with patch("ora.tools.kubernetes.kubectl_get", return_value=pod_result), \
              patch("ora.agents.verifier.anthropic.Anthropic") as MockClient:
             MockClient.return_value.messages.create.return_value = mock_response
-            result = verify_sandbox("sandbox-ns", "Alert", "ns")
+            result, _ = verify_sandbox("sandbox-ns", "Alert", "ns")
 
         assert result.healthy is False
         assert result.reason == "max iterations reached without verdict"

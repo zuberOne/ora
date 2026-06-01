@@ -1,31 +1,26 @@
 #!/usr/bin/env python3
 """
-Smoke-test / live test script.
-
-Two modes:
-  --fake   Use a hardcoded RabbitMQ alert payload (no real infra needed)
-  --live   Use the real BrokenWorkerDown alert firing in minikube/ora-test (default)
-
-Requires ORA_ANTHROPIC_API_KEY to be set (or in .env).
-Requires port-forward running for --live:
-  kubectl --context minikube port-forward svc/kube-prom-kube-prometheus-prometheus 9090:9090 -n monitoring
+Inject a test alert payload into the running Ora server via the webhook.
 
 Usage:
-    cd /home/zuber/Repos/ora
-    ORA_ANTHROPIC_API_KEY=sk-ant-... .venv/bin/python scripts/test_run.py
-    ORA_ANTHROPIC_API_KEY=sk-ant-... .venv/bin/python scripts/test_run.py --fake
+    python scripts/test_run.py                 # BrokenWorkerDown
+    python scripts/test_run.py --fake          # fake RabbitMQ alert (no infra needed)
+    python scripts/test_run.py --crashloop     # CrashLoopBackOff
+    python scripts/test_run.py --cascade       # DB-down cascade
+    python scripts/test_run.py --configmap     # DemoAppDown (missing ConfigMap)
+
+Requires the Ora server to be running: python -m ora.server
+Reports appear at http://localhost:8023/reports
+Remediations appear at http://localhost:8023/remediations
 """
 import json
-import logging
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s — %(message)s",
-)
+ORA_WEBHOOK = "http://localhost:8023/webhook"
 
 FAKE_ALERT = {
     "receiver": "ora",
@@ -198,7 +193,6 @@ CASCADE_ALERT = {
     "groupKey": '{}:{namespace="ora-test"}',
 }
 
-
 CONFIGMAP_ALERT = {
     "receiver": "ora",
     "status": "firing",
@@ -217,7 +211,7 @@ CONFIGMAP_ALERT = {
                     "Deployment demo-app in namespace ora-test has had 0 ready replicas for 30 seconds. "
                     "Pods are crash-looping with exit code 1. "
                     "Most likely cause: ConfigMap demo-app-config was deleted or is missing. "
-                    "Check pod logs and events for: \"config file not found: /config/settings.yaml\""
+                    'Check pod logs and events for: "config file not found: /config/settings.yaml"'
                 ),
             },
             "startsAt": "2026-05-31T10:00:00Z",
@@ -238,7 +232,6 @@ CONFIGMAP_ALERT = {
     "groupKey": '{}:{alertname="DemoAppDown"}',
 }
 
-
 SCENARIOS = {
     "broken":    (LIVE_ALERT,      "LIVE — BrokenWorkerDown (ImagePullBackOff)"),
     "fake":      (FAKE_ALERT,      "FAKE — HighRabbitMQQueueDepth (no infra needed)"),
@@ -249,7 +242,8 @@ SCENARIOS = {
 
 
 def main():
-    # Pick scenario from args: --fake, --crashloop, --cascade, default broken
+    import httpx
+
     scenario = "broken"
     for flag in ("fake", "crashloop", "cascade", "configmap"):
         if f"--{flag}" in sys.argv:
@@ -258,26 +252,26 @@ def main():
 
     alert, mode = SCENARIOS[scenario]
 
-    from ora.agent import run_triage, save_report
-
     print("=" * 60)
     print(f"ORA TEST — {mode}")
+    print(f"Posting to {ORA_WEBHOOK}")
     print("=" * 60)
-    print()
 
-    report, meta = run_triage(alert)
-    path = save_report(alert, report, meta)
+    try:
+        r = httpx.post(ORA_WEBHOOK, json=alert, timeout=10)
+        r.raise_for_status()
+    except httpx.ConnectError:
+        print(f"\nERROR: Could not connect to Ora at {ORA_WEBHOOK}")
+        print("Is the server running?  python -m ora.server")
+        sys.exit(1)
 
+    print(f"\nWebhook accepted ({r.status_code}). Ora is investigating in the background.")
+    print("\nWatch progress:")
+    print("  Reports      → http://localhost:8023/reports")
+    print("  Remediations → http://localhost:8023/remediations")
+    print("  Server logs  → the terminal running python -m ora.server")
     print()
-    print("=" * 60)
-    print("ORA REPORT")
-    print("=" * 60)
-    print(json.dumps(report, indent=2))
-    print()
-    print(f"iterations : {meta['iterations']}")
-    print(f"tokens     : {meta['input_tokens']:,} in / {meta['output_tokens']:,} out / {meta['cache_read_tokens']:,} cache hit")
-    print(f"cost       : ${meta['estimated_cost_usd']:.4f}")
-    print(f"saved      → {path}")
+    print("Triage takes ~30s. Remediation plan appears automatically if confidence=high.")
 
 
 if __name__ == "__main__":

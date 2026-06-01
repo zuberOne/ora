@@ -417,6 +417,28 @@ def _status_marker(status: str) -> str:
     )
 
 
+def _render_cost(cost: dict) -> str:
+    if not cost:
+        return ""
+    rows = []
+    phases = [("planner", "Planner (Opus)"), ("verifier", "Verifier (Haiku)"), ("decision", "Decision (Sonnet)")]
+    for key, label in phases:
+        if key not in cost:
+            continue
+        c = cost[key]
+        rows.append(
+            f'<tr><td style="color:#a3a3a3;padding:4px 12px 4px 0">{label}</td>'
+            f'<td style="padding:4px 8px">{c.get("input_tokens",0):,} in / {c.get("output_tokens",0):,} out</td>'
+            f'<td style="padding:4px 0;color:#d4d4d4">${c.get("usd",0):.4f}</td></tr>'
+        )
+    total = cost.get("total_usd", 0)
+    rows.append(
+        f'<tr style="border-top:1px solid #333"><td style="padding:6px 12px 2px 0;color:#d4d4d4"><strong>Total</strong></td>'
+        f'<td></td><td style="padding:6px 0;color:#22c55e"><strong>${total:.4f}</strong></td></tr>'
+    )
+    return f'<div class="card"><table style="border-collapse:collapse;font-size:0.85rem">{"".join(rows)}</table></div>'
+
+
 @app.get("/remediations", response_class=HTMLResponse)
 async def list_remediations_ui() -> HTMLResponse:
     from ora.remediation import list_remediations
@@ -444,6 +466,9 @@ async def list_remediations_ui() -> HTMLResponse:
                 <button class="btn-clear" type="submit"
                         style="padding:2px 8px;font-size:0.75rem">&#x2715;</button>
               </form>"""
+        total_usd = p.cost.get("total_usd") if p.cost else None
+        cost_cell = (f'<span style="color:#a3a3a3">${total_usd:.4f}</span>' if total_usd is not None
+                     else '<span style="color:#555">—</span>')
         rows.append(
             f"""<tr>
               <td class="ts">{ts}</td>
@@ -451,6 +476,7 @@ async def list_remediations_ui() -> HTMLResponse:
               <td class="cause">{action}</td>
               <td>{_confidence_badge(p.confidence)}</td>
               <td>{status_badge}</td>
+              <td>{cost_cell}</td>
               <td>{approve_btn}{delete_btn}</td>
             </tr>"""
         )
@@ -474,7 +500,7 @@ async def list_remediations_ui() -> HTMLResponse:
 </div>
 <table>
   <thead><tr>
-    <th>Timestamp</th><th>Alert</th><th>Action</th><th>Confidence</th><th>Status</th><th>Actions</th>
+    <th>Timestamp</th><th>Alert</th><th>Action</th><th>Confidence</th><th>Status</th><th>Cost</th><th>Actions</th>
   </tr></thead>
   <tbody>{rows_html}</tbody>
 </table>
@@ -506,14 +532,18 @@ async def get_remediation_ui(plan_id: str) -> HTMLResponse:
   </form>
 </div>"""
     elif plan.status != "rejected":
+        pr_link = ""
+        if plan.pr_url and Path(plan.pr_url).exists():
+            pr_link = f'<button class="feedback-btn" style="border-color:#6366f1;color:#6366f1" onclick="window.location.href=\'/remediations/{_escape(plan_id)}/pr\'">&#8599; View PR</button>'
         action_buttons = f"""
-<div style="margin-top:1rem;display:flex;gap:12px">
+<div style="margin-top:1rem;display:flex;gap:12px;align-items:center">
   <form method="post" action="/remediations/{_escape(plan_id)}/run">
     <button class="feedback-btn accurate" type="submit">&#9654; Re-run Pipeline</button>
   </form>
   <form method="post" action="/remediations/{_escape(plan_id)}/run?loop=1">
     <button class="feedback-btn" type="submit" style="border-color:#a855f7;color:#a855f7">&#8734; Run Until Resolved</button>
   </form>
+  {pr_link}
 </div>"""
 
     html = f"""<!DOCTYPE html>
@@ -535,6 +565,8 @@ async def get_remediation_ui(plan_id: str) -> HTMLResponse:
 
 <h2>Action Summary</h2>
 <div class="card" style="white-space:pre-wrap">{_escape(plan.action_summary)}</div>
+
+{"<h2>Cost</h2>" + _render_cost(plan.cost) if plan.cost else ""}
 
 <h2>Staging Namespace</h2>
 <div class="card">{_escape(plan.staging_namespace)}</div>
@@ -623,6 +655,44 @@ async def delete_remediation(plan_id: str) -> RedirectResponse:
         path.unlink()
         log.info("remediation plan deleted: %s", plan_id)
     return RedirectResponse(url="/remediations", status_code=303)
+
+
+@app.get("/remediations/{plan_id}/pr", response_class=HTMLResponse)
+async def get_remediation_pr(plan_id: str) -> HTMLResponse:
+    if "/" in plan_id or "\\" in plan_id or plan_id.startswith("."):
+        raise HTTPException(status_code=400, detail="Invalid plan id")
+    from ora.remediation import load_remediation
+    plan = load_remediation(plan_id)
+    if plan is None or not plan.pr_url:
+        raise HTTPException(status_code=404, detail="No PR artifact for this plan")
+    path = Path(plan.pr_url)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"PR artifact not found: {plan.pr_url}")
+    content = path.read_text(errors="replace")
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Ora — PR {_escape(plan_id[:8])}</title>
+<style>{_BASE_STYLE}
+pre {{ white-space: pre-wrap; word-break: break-word; }}
+.diff-add {{ color: #4ade80; }}
+.diff-del {{ color: #f87171; }}
+</style>
+</head>
+<body>
+{_NAV}
+<div style="margin-bottom:1rem">
+  <a class="back" href="/remediations/{_escape(plan_id)}">← Back to plan</a>
+</div>
+<h1>GitOps PR — {_escape(plan.alert_name)}</h1>
+<p class="ts">{_escape(str(path))}</p>
+<div class="card"><pre>{"".join(
+    f'<span class="diff-add">{_escape(line)}</span>' if line.startswith("+") else
+    f'<span class="diff-del">{_escape(line)}</span>' if line.startswith("-") else
+    _escape(line)
+    for line in content.splitlines(keepends=True)
+)}</pre></div>
+</body></html>"""
+    return HTMLResponse(content=html)
 
 
 @app.get("/reports/{filename}", response_class=HTMLResponse)

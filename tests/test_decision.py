@@ -44,7 +44,7 @@ def test_decide_promote():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("ConfigMap restored in demo-app", verification)
+        result, _ = decide("ConfigMap restored in demo-app", verification)
 
     assert result.action == "promote"
     assert result.rationale == "all clear"
@@ -58,7 +58,7 @@ def test_decide_rollback():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("Apply ConfigMap", verification)
+        result, _ = decide("Apply ConfigMap", verification)
 
     assert result.action == "rollback"
     assert result.rationale == "not recovered"
@@ -72,7 +72,7 @@ def test_decide_escalate():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("plan", verification)
+        result, _ = decide("plan", verification)
 
     assert result.action == "escalate"
     assert result.rationale == "ambiguous"
@@ -88,7 +88,7 @@ def test_decide_confidence_above_max_clamped_to_one():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("plan", verification)
+        result, _ = decide("plan", verification)
 
     assert result.action == "promote"
     assert result.confidence == 1.0, "confidence should be clamped to 1.0"
@@ -101,7 +101,7 @@ def test_decide_confidence_below_min_clamped_to_zero():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("plan", verification)
+        result, _ = decide("plan", verification)
 
     assert result.action == "rollback"
     assert result.confidence == 0.0, "confidence should be clamped to 0.0"
@@ -114,13 +114,13 @@ def test_decide_confidence_at_boundaries():
     mock_resp = _mock_anthropic_tool_response("promote", "at max", 1.0)
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("plan", verification)
+        result, _ = decide("plan", verification)
     assert result.confidence == 1.0
 
     mock_resp = _mock_anthropic_tool_response("promote", "at min", 0.0)
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("plan", verification)
+        result, _ = decide("plan", verification)
     assert result.confidence == 0.0
 
 
@@ -133,7 +133,7 @@ def test_decide_no_tool_use_block_fallback():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("plan", verification)
+        result, _ = decide("plan", verification)
 
     assert result.action == "escalate"
     assert result.confidence == 0.0
@@ -149,7 +149,7 @@ def test_decide_unknown_action_becomes_escalate():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("plan", verification)
+        result, _ = decide("plan", verification)
 
     assert result.action == "escalate", "unknown action should fall back to escalate"
     assert result.rationale == "something weird"
@@ -162,7 +162,7 @@ def test_decide_invalid_action_case_sensitive():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("plan", verification)
+        result, _ = decide("plan", verification)
 
     assert result.action == "escalate", "case mismatch should fall back to escalate"
 
@@ -176,7 +176,7 @@ def test_decide_non_numeric_confidence_defaults_to_half():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("plan", verification)
+        result, _ = decide("plan", verification)
 
     assert result.action == "promote"
     assert result.confidence == 0.5, "non-numeric confidence should default to 0.5"
@@ -199,7 +199,7 @@ def test_decide_none_confidence_defaults_to_half():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_response
-        result = decide("plan", verification)
+        result, _ = decide("plan", verification)
 
     assert result.action == "promote"
     assert result.confidence == 0.5, "missing confidence should default to 0.5"
@@ -213,7 +213,7 @@ def test_decide_api_exception_fallback():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.side_effect = Exception("API error")
-        result = decide("plan", verification)
+        result, _ = decide("plan", verification)
 
     assert result.action == "escalate"
     assert result.confidence == 0.0

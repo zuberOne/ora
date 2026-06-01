@@ -59,3 +59,34 @@ def recent_deploys(app: str, since: str = "24h") -> str:
 
 
 TOOL_HANDLERS["recent_deploys"] = recent_deploys
+
+
+def get_app_source(app: str) -> str:
+    """Return the Git repoURL and source path for an ArgoCD application."""
+    if not settings.argocd_token:
+        return "argocd_token not configured — set ORA_ARGOCD_TOKEN"
+
+    try:
+        with httpx.Client(timeout=10, verify=False) as c:
+            r = c.get(
+                f"{settings.argocd_url}/api/v1/applications/{app}",
+                headers={"Authorization": f"Bearer {settings.argocd_token}"},
+            )
+            if r.status_code == 404:
+                return f"ArgoCD app '{app}' not found"
+            r.raise_for_status()
+            app_data = r.json()
+    except httpx.ConnectError:
+        return f"ArgoCD unreachable at {settings.argocd_url}"
+    except httpx.HTTPStatusError as e:
+        return f"argocd error {e.response.status_code}: {e.response.text[:300]}"
+
+    source = app_data.get("spec", {}).get("source", {})
+    repo_url = source.get("repoURL", "")
+    source_path = source.get("path", "")
+    if not repo_url:
+        return f"no source repoURL found for app '{app}'"
+    return f"repo_url={repo_url} source_path={source_path}"
+
+
+TOOL_HANDLERS["get_app_source"] = get_app_source

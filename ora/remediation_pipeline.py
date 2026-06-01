@@ -47,6 +47,7 @@ async def run_pipeline(plan) -> PipelineResult:
     )
     from ora.agents.verifier import verify_sandbox, assert_repro_broken
     from ora.agents.decision import decide
+    from ora.remediation import _compute_cost
     from ora.remediation import save_remediation
     from ora.slack import post_to_slack
     import ora.gitops as _gitops
@@ -153,9 +154,10 @@ async def run_pipeline(plan) -> PipelineResult:
         # ── 5. Verify ─────────────────────────────────────────────────────
         log.info("pipeline[%s]: running verifier (Haiku)", plan.id)
         _update_plan("verifying")
-        verification = await asyncio.to_thread(
+        verification, verifier_usage = await asyncio.to_thread(
             verify_sandbox, sandbox_ns, plan.alert_name, "ora-test"
         )
+        plan.cost["verifier"] = {**verifier_usage, "usd": _compute_cost(verifier_usage)}
         log.info(
             "pipeline[%s]: verification healthy=%s confidence=%.2f reason=%s",
             plan.id, verification.healthy, verification.confidence, verification.reason
@@ -164,12 +166,15 @@ async def run_pipeline(plan) -> PipelineResult:
         # ── 6. Decision ───────────────────────────────────────────────────
         log.info("pipeline[%s]: running decision agent (Sonnet)", plan.id)
         _update_plan("deciding")
-        decision = await asyncio.to_thread(
+        decision, decision_usage = await asyncio.to_thread(
             decide, plan.action_summary, verification
         )
+        plan.cost["decision"] = {**decision_usage, "usd": _compute_cost(decision_usage)}
+        total_usd = sum(v.get("usd", 0) for v in plan.cost.values())
+        plan.cost["total_usd"] = round(total_usd, 6)
         log.info(
-            "pipeline[%s]: decision=%s confidence=%.2f rationale=%s",
-            plan.id, decision.action, decision.confidence, decision.rationale
+            "pipeline[%s]: decision=%s confidence=%.2f rationale=%s cost=$%.4f",
+            plan.id, decision.action, decision.confidence, decision.rationale, total_usd
         )
 
         # ── 7. Act on decision ────────────────────────────────────────────

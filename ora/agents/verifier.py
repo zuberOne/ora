@@ -134,7 +134,7 @@ def assert_repro_broken(sandbox_namespace: str, workload: str) -> bool:
     return is_broken
 
 
-def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: str) -> VerificationResult:
+def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: str) -> tuple["VerificationResult", dict]:
     """Run VerifierAgent against sandbox_namespace. Returns VerificationResult.
 
     Captures concrete pre/post pod evidence into pod_status and reason so the audit
@@ -148,6 +148,13 @@ def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: 
     log.info("verify_sandbox pre-check pods in %s: %s", sandbox_namespace, pre_pod_snapshot[:200])
 
     client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    _usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
+
+    def _accum(u):
+        _usage["input_tokens"] += getattr(u, "input_tokens", 0)
+        _usage["output_tokens"] += getattr(u, "output_tokens", 0)
+        _usage["cache_read_tokens"] += getattr(u, "cache_read_input_tokens", 0)
+        _usage["cache_write_tokens"] += getattr(u, "cache_creation_input_tokens", 0)
 
     messages = [{"role": "user", "content": (
         f"First check pods in sandbox namespace '{sandbox_namespace}' using kubectl_get. "
@@ -169,6 +176,7 @@ def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: 
             tools=_VERIFIER_TOOLS,
             messages=messages,
         )
+        _accum(response.usage)
         log.info("verifier iteration stop=%s", response.stop_reason)
 
         if response.stop_reason == "end_turn":
@@ -177,7 +185,7 @@ def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: 
                 confidence=0.3,
                 reason="verifier ended without verdict",
                 pod_status=f"pre-check snapshot: {pre_pod_snapshot[:500]}",
-            )
+            ), _usage
 
         messages.append({"role": "assistant", "content": response.content})
         tool_results = []
@@ -199,7 +207,7 @@ def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: 
                 # Ensure reason references concrete pod evidence
                 if result.healthy and "Running" not in result.reason and "Ready" not in result.reason:
                     result.reason = f"{result.reason} [pods observed: {pre_pod_snapshot[:200]}]"
-                return result
+                return result, _usage
 
             if block.name == "kubectl_get":
                 result = kubectl_get(**block.input)
@@ -217,4 +225,4 @@ def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: 
         confidence=0.1,
         reason="max iterations reached without verdict",
         pod_status=f"pre-check snapshot: {pre_pod_snapshot[:500]}",
-    )
+    ), _usage

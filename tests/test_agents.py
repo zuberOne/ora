@@ -57,7 +57,7 @@ def test_decide_promote():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("ConfigMap restored in demo-app", verification)
+        result, _ = decide("ConfigMap restored in demo-app", verification)
 
     assert result.action == "promote"
     assert result.confidence == 0.95
@@ -69,7 +69,7 @@ def test_decide_rollback():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("Apply ConfigMap", verification)
+        result, _ = decide("Apply ConfigMap", verification)
 
     assert result.action == "rollback"
 
@@ -85,7 +85,7 @@ def test_decide_no_tool_use_returns_escalate():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("some plan", verification)
+        result, _ = decide("some plan", verification)
 
     assert result.action == "escalate"
     assert "tool_use" in result.rationale.lower()
@@ -97,7 +97,7 @@ def test_decide_missing_action_defaults_escalate():
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
-        result = decide("plan", verification)
+        result, _ = decide("plan", verification)
 
     assert result.action == "escalate"
 

@@ -110,6 +110,21 @@ TOOLS: list[dict] = [
         },
     },
     {
+        "name": "get_app_source",
+        "description": (
+            "Get the Git repoURL and source path for an ArgoCD application. "
+            "Use this to discover where an app's manifests live in Git, then "
+            "call read_repo_file with that path to inspect the actual config."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "app": {"type": "string", "description": "ArgoCD application name, e.g. 'configmap-demo'"},
+            },
+            "required": ["app"],
+        },
+    },
+    {
         "name": "read_runbook",
         "description": (
             "Retrieve a runbook by name. Use this FIRST when an alert type "
@@ -132,11 +147,11 @@ TOOLS: list[dict] = [
     {
         "name": "read_repo_file",
         "description": (
-            "Read a file or list a directory from the infrastructure k8s repo. "
-            "Use this to inspect Helm values, ArgoCD Application manifests, "
-            "Kubernetes configs, or any IaC file. Pass a relative path from the "
-            "repo root, e.g. 'kubernetes/deployments/proving' or "
-            "'kubernetes/helm/rabbitmq/values.yaml'."
+            "Read a file or list a directory from the infrastructure repo. "
+            "Use get_app_source first to discover the source path for an ArgoCD app, "
+            "then pass that path here. Falls back to the local Ora repo if no infra "
+            "repo is configured. Pass a relative path from the repo root, e.g. "
+            "'demo_deploy/scenarios/manifests/configmap-demo/configmap.yaml'."
         ),
         "input_schema": {
             "type": "object",

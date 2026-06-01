@@ -5,12 +5,17 @@ from ora.tools.registry import TOOL_HANDLERS
 _MAX_BYTES = 32_000  # ~8k tokens; stay within context budget
 
 
-def read_repo_file(path: str) -> str:
-    """Read a file from the infrastructure k8s repo."""
-    if not settings.infra_repo_dir:
-        return "infra_repo_dir not configured (set ORA_INFRA_REPO_DIR)"
+def _resolve_base_dir() -> Path | None:
+    """Return the best local repo root: infra_repo_dir if set, else gitops_repo_dir."""
+    d = settings.infra_repo_dir or settings.gitops_repo_dir
+    return Path(d).resolve() if d else None
 
-    base = Path(settings.infra_repo_dir).resolve()
+
+def read_repo_file(path: str) -> str:
+    """Read a file from the infrastructure or local Ora repo."""
+    base = _resolve_base_dir()
+    if base is None:
+        return "infra_repo_dir not configured (set ORA_INFRA_REPO_DIR)"
     target = (base / path).resolve()
 
     # Guard against path traversal
