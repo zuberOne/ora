@@ -78,3 +78,36 @@ def test_remediation_plan_serialization():
             assert loaded.confidence == plan.confidence
             assert loaded.approved == False
             assert loaded.status == "pending"
+
+
+# ── per-namespace lock (one incident → one pipeline) ──────────────────────────
+
+def test_payload_namespace_extraction():
+    from ora.server import _payload_namespace
+    assert _payload_namespace({"commonLabels": {"namespace": "ora-test"}}) == "ora-test"
+    assert _payload_namespace({"groupLabels": {"namespace": "prod"}}) == "prod"
+    assert _payload_namespace({"alerts": [{"labels": {"namespace": "ns1"}}]}) == "ns1"
+    assert _payload_namespace({}) == "unknown"
+
+
+def test_ns_lock_is_stable_per_namespace():
+    from ora.server import _get_ns_lock
+    a = _get_ns_lock("ns-x")
+    b = _get_ns_lock("ns-x")
+    c = _get_ns_lock("ns-y")
+    assert a is b          # same namespace → same lock
+    assert a is not c      # different namespace → different lock
+
+
+def test_ns_lock_blocks_concurrent_same_namespace():
+    from ora.server import _get_ns_lock
+    lock = _get_ns_lock("ns-busy")
+    assert lock.acquire(blocking=False) is True
+    try:
+        # a second concurrent attempt for the same namespace must fail fast
+        assert lock.acquire(blocking=False) is False
+    finally:
+        lock.release()
+    # released → acquirable again
+    assert lock.acquire(blocking=False) is True
+    lock.release()

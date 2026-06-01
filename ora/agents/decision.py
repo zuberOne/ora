@@ -1,9 +1,9 @@
 """
 DecisionAgent — uses Sonnet to decide promote/rollback/escalate.
-Zero tool calls, pure reasoning. ~$0.02 per call.
+Forced tool_use pattern with submit_decision. ~$0.02 per call.
 """
 from dataclasses import dataclass
-import json, logging
+import logging
 import anthropic
 from ora.config import settings
 from ora.agents.verifier import VerificationResult
@@ -24,9 +24,25 @@ Given a remediation plan and its sandbox verification result, decide:
 - "rollback": verification failed or low confidence, destroy sandbox and alert engineer
 - "escalate": ambiguous result, keep sandbox alive for human inspection
 
-Reply with a JSON object: {"action": "promote|rollback|escalate", "rationale": "...", "confidence": 0.0-1.0}
 Be conservative. When in doubt, escalate.
+Call submit_decision with your decision, rationale, and confidence (0.0-1.0).
 """
+
+_DECISION_TOOLS = [
+    {
+        "name": "submit_decision",
+        "description": "Submit the decision and end the evaluation.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["promote", "rollback", "escalate"]},
+                "rationale": {"type": "string"},
+                "confidence": {"type": "number"},
+            },
+            "required": ["action", "rationale", "confidence"],
+        },
+    },
+]
 
 def decide(plan_summary: str, verification: VerificationResult) -> DecisionResult:
     """Run DecisionAgent. Returns DecisionResult."""
@@ -40,30 +56,46 @@ def decide(plan_summary: str, verification: VerificationResult) -> DecisionResul
         f"  reason: {verification.reason}\n"
         f"  pod_status: {verification.pod_status}\n"
         f"  metric_status: {verification.metric_status}\n\n"
-        f"What is your decision? Reply with JSON only."
+        f"What is your decision?"
     )
 
-    response = client.messages.create(
-        model="claude-sonnet-4-6",
-        max_tokens=512,
-        system=_DECISION_SYSTEM,
-        messages=[{"role": "user", "content": prompt}],
-    )
-
-    text = response.content[0].text.strip()
-    # strip markdown code fences if model wrapped the JSON
-    if text.startswith("```"):
-        text = text.split("```")[1]
-        if text.startswith("json"):
-            text = text[4:]
-        text = text.strip()
     try:
-        data = json.loads(text)
-        return DecisionResult(
-            action=data.get("action", "escalate"),
-            rationale=data.get("rationale", ""),
-            confidence=float(data.get("confidence", 0.5)),
+        response = client.messages.create(
+            model="claude-sonnet-4-6",
+            max_tokens=512,
+            system=_DECISION_SYSTEM,
+            tools=_DECISION_TOOLS,
+            tool_choice={"type": "tool", "name": "submit_decision"},
+            messages=[{"role": "user", "content": prompt}],
         )
-    except (json.JSONDecodeError, KeyError) as e:
-        log.warning("decision agent returned invalid JSON: %s", e)
-        return DecisionResult(action="escalate", rationale=f"parse error: {text[:200]}", confidence=0.0)
+
+        # Look for submit_decision tool_use block
+        for block in response.content:
+            if block.type == "tool_use" and block.name == "submit_decision":
+                action = block.input.get("action", "escalate")
+                rationale = block.input.get("rationale", "")
+
+                # Validate action is one of the allowed values
+                if action not in ("promote", "rollback", "escalate"):
+                    action = "escalate"
+
+                # Clamp confidence to [0.0, 1.0]
+                try:
+                    confidence = float(block.input.get("confidence", 0.5))
+                    confidence = max(0.0, min(1.0, confidence))
+                except (ValueError, TypeError):
+                    confidence = 0.5
+
+                return DecisionResult(
+                    action=action,
+                    rationale=rationale,
+                    confidence=confidence,
+                )
+
+        # No tool_use block found
+        log.warning("decision agent response has no tool_use block")
+        return DecisionResult(action="escalate", rationale="no tool_use block in response", confidence=0.0)
+
+    except Exception as e:
+        log.warning("decision agent failed: %s", e)
+        return DecisionResult(action="escalate", rationale=f"error: {str(e)[:200]}", confidence=0.0)

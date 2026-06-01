@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 @dataclass
 class PipelineResult:
     plan_id: str
-    action: str            # "promoted" | "rolled_back" | "escalated" | "failed"
+    action: str            # "promoted" | "rolled_back" | "escalated" | "failed" | "pr_opened"
     sandbox_namespace: str
     verification_healthy: bool
     decision_rationale: str
@@ -33,15 +33,24 @@ async def run_pipeline(plan) -> PipelineResult:
     """
     Execute remediation plan in a sandbox, verify, then promote or rollback.
     plan: RemediationPlan from ora.remediation
+
+    Actions returned:
+      "promoted"    — legacy; now replaced by "pr_opened" for the promote path
+      "rolled_back" — decision was rollback; sandbox destroyed
+      "escalated"   — decision was escalate; sandbox kept alive for inspection
+      "failed"      — unhandled exception; sandbox kept alive for inspection
+      "pr_opened"   — promote path: GitOps PR artifact written, sandbox destroyed
     """
     from ora.tools.remediation_tools import (
         create_sandbox, destroy_sandbox,
         apply_to_sandbox, wait_for_ready, seed_sandbox,
     )
-    from ora.agents.verifier import verify_sandbox
+    from ora.agents.verifier import verify_sandbox, assert_repro_broken
     from ora.agents.decision import decide
     from ora.remediation import save_remediation
     from ora.slack import post_to_slack
+    import ora.gitops as _gitops
+    from ora.config import settings
 
     t0 = asyncio.get_event_loop().time()
     sandbox_ns = ""
@@ -54,6 +63,26 @@ async def run_pipeline(plan) -> PipelineResult:
         if notes:
             plan.notes = notes
         save_remediation(plan)
+
+    # ── 0. Allowlist gate ──────────────────────────────────────────────────
+    # Must happen BEFORE any sandbox is created to close the blast-radius hole.
+    prod_ns = plan.staging_namespace or "ora-test"
+    remediable = settings.remediable_namespaces  # list; empty = nothing remediable
+    if prod_ns not in remediable:
+        log.info(
+            "pipeline[%s]: namespace %s not in remediable_namespaces %s — escalating without sandbox",
+            plan.id, prod_ns, remediable,
+        )
+        _update_plan(
+            "escalated",
+            f"namespace '{prod_ns}' is not in the remediable_namespaces allowlist; no sandbox created",
+        )
+        return PipelineResult(
+            plan_id=plan.id, action="escalated", sandbox_namespace="",
+            verification_healthy=False,
+            decision_rationale=f"namespace '{prod_ns}' not allowlisted",
+            duration_seconds=_duration(),
+        )
 
     try:
         # ── 1. Create sandbox ──────────────────────────────────────────────
@@ -78,6 +107,22 @@ async def run_pipeline(plan) -> PipelineResult:
                 seed_sandbox, plan.target_workload, source_ns, sandbox_ns
             )
             log.info("pipeline[%s]: seed result: %s", plan.id, seed_result)
+
+        # ── 1c. Red→green verification: confirm sandbox is BROKEN pre-fix ──
+        workload_name = plan.target_workload or "demo-app"
+        log.info("pipeline[%s]: asserting repro broken for %s in %s", plan.id, workload_name, sandbox_ns)
+        repro_broken = await asyncio.to_thread(
+            assert_repro_broken, sandbox_ns, workload_name
+        )
+        plan.audit["repro_broken"] = repro_broken
+        if repro_broken:
+            log.info("pipeline[%s]: repro_broken=True — sandbox confirmed in BROKEN state", plan.id)
+        else:
+            log.warning(
+                "pipeline[%s]: repro_broken=False — could not reproduce failure in sandbox; "
+                "fix cannot be validated; proceeding but decision will likely escalate",
+                plan.id,
+            )
 
         # ── 2. Dry-run apply ───────────────────────────────────────────────
         log.info("pipeline[%s]: dry-run apply to %s", plan.id, sandbox_ns)
@@ -129,16 +174,33 @@ async def run_pipeline(plan) -> PipelineResult:
 
         # ── 7. Act on decision ────────────────────────────────────────────
         if decision.action == "promote":
-            log.info("pipeline[%s]: promoting to production", plan.id)
-            _update_plan("promoting")
-            promote_result = await asyncio.to_thread(
-                apply_to_sandbox, plan.claim_yaml, plan.staging_namespace, False
-            )
-            log.info("pipeline[%s]: promoted: %s", plan.id, promote_result[:100])
-            _update_plan("promoted", decision.rationale)
+            log.info("pipeline[%s]: opening GitOps remediation PR", plan.id)
+            # Populate the audit trail + notes BEFORE generating the PR artifact so the
+            # PR body carries the full evidence (verification reason + decision rationale).
+            plan.audit.update({
+                "alert_name": plan.alert_name,
+                "repro_broken": plan.audit.get("repro_broken"),
+                "verification": {
+                    "healthy": verification.healthy,
+                    "confidence": verification.confidence,
+                    "reason": verification.reason,
+                },
+                "decision": {
+                    "action": decision.action,
+                    "rationale": decision.rationale,
+                    "confidence": decision.confidence,
+                },
+            })
+            plan.notes = decision.rationale
+            _update_plan("promoting", decision.rationale)
+            pr_path = await asyncio.to_thread(_gitops.open_remediation_pr, plan)
+            plan.pr_url = pr_path
+            plan.audit["pr_url"] = pr_path
+            log.info("pipeline[%s]: PR artifact written to %s", plan.id, pr_path)
+            _update_plan("pr_opened", decision.rationale)
             _cleanup_sandbox(destroy_sandbox, plan.id[:12])
             return PipelineResult(
-                plan_id=plan.id, action="promoted", sandbox_namespace=sandbox_ns,
+                plan_id=plan.id, action="pr_opened", sandbox_namespace=sandbox_ns,
                 verification_healthy=verification.healthy,
                 decision_rationale=decision.rationale, duration_seconds=_duration(),
             )
@@ -165,8 +227,9 @@ async def run_pipeline(plan) -> PipelineResult:
     except Exception as e:
         log.exception("pipeline[%s]: unhandled error", plan.id)
         _update_plan("failed", str(e))
+        # Keep sandbox alive on failure for human inspection (do NOT destroy it).
         if sandbox_ns:
-            _cleanup_sandbox(destroy_sandbox, plan.id[:12])
+            log.info("pipeline[%s]: sandbox %s kept alive for inspection after failure", plan.id, sandbox_ns)
         return PipelineResult(
             plan_id=plan.id, action="failed", sandbox_namespace=sandbox_ns,
             verification_healthy=False, decision_rationale="",

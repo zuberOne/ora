@@ -1,5 +1,6 @@
 import json
 import logging
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,6 +30,32 @@ app = FastAPI(title="Ora", version="0.1.0", lifespan=lifespan)
 log = logging.getLogger(__name__)
 
 _dedup_cache: dict[str, datetime] = {}
+
+# Per-namespace locks so one incident → one pipeline. If a triage/remediation is
+# already in flight for a namespace, a concurrent alert for the same namespace is
+# dropped rather than spawning a second plan + pipeline (addresses the sweeper↔webhook
+# race). Cross-process/restart dedup is out of scope (in-memory only — known limitation).
+_ns_locks: dict[str, threading.Lock] = {}
+_ns_locks_guard = threading.Lock()
+
+
+def _get_ns_lock(ns: str) -> threading.Lock:
+    with _ns_locks_guard:
+        if ns not in _ns_locks:
+            _ns_locks[ns] = threading.Lock()
+        return _ns_locks[ns]
+
+
+def _payload_namespace(payload: dict) -> str:
+    """Best-effort namespace extraction from an Alertmanager-style payload."""
+    for key in ("commonLabels", "groupLabels"):
+        ns = (payload.get(key) or {}).get("namespace")
+        if ns:
+            return ns
+    alerts = payload.get("alerts") or []
+    if alerts:
+        return (alerts[0].get("labels") or {}).get("namespace", "unknown")
+    return "unknown"
 
 
 class FeedbackRequest(BaseModel):
@@ -766,6 +793,13 @@ def _handle(payload: dict) -> None:
     for fp in stale:
         _dedup_cache.pop(fp, None)
 
+    # One incident → one pipeline: serialize per namespace, drop concurrent duplicates.
+    ns = _payload_namespace(payload)
+    lock = _get_ns_lock(ns)
+    if not lock.acquire(blocking=False):
+        log.info("ora: pipeline already in flight for namespace %s — dropping duplicate", ns)
+        return
+
     try:
         report, meta = run_triage(payload)
         report_path = save_report(payload, report, meta)
@@ -777,7 +811,7 @@ def _handle(payload: dict) -> None:
                     save_remediation(remediation_plan)
                     log.info("remediation plan saved: %s", remediation_plan.id)
                     if remediation_plan.approved:
-                        import asyncio, threading
+                        import asyncio
                         threading.Thread(
                             target=lambda: asyncio.run(run_pipeline(remediation_plan)),
                             daemon=True,
@@ -788,6 +822,8 @@ def _handle(payload: dict) -> None:
         post_to_slack(payload, report)
     except Exception:
         log.exception("ora pipeline failed")
+    finally:
+        lock.release()
 
 
 def main():

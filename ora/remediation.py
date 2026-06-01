@@ -128,6 +128,8 @@ class RemediationPlan:
     approved: bool = False
     status: str = "pending"
     notes: str = ""
+    pr_url: str = ""            # local PR-body artifact path (GitOps Phase 4)
+    audit: dict = field(default_factory=dict)  # structured audit trail
 
 
 def _remediations_dir() -> Path:

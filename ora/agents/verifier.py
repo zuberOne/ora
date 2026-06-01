@@ -1,6 +1,10 @@
 """
 VerifierAgent — uses Haiku to classify whether a sandbox remediation succeeded.
 Cheap: ~$0.004 per call. Max 2 tool calls.
+
+Also exposes assert_repro_broken() — a pure kubectl check (no Anthropic call) that
+confirms a workload is actually in a BROKEN state before a fix is applied, closing the
+circular-verification hole where seed+fix are constructed to succeed trivially.
 """
 from dataclasses import dataclass
 import json, logging
@@ -66,10 +70,82 @@ _VERIFIER_TOOLS = [
     },
 ]
 
+def assert_repro_broken(sandbox_namespace: str, workload: str) -> bool:
+    """Check whether *workload* in *sandbox_namespace* is in a BROKEN state.
+
+    Uses kubectl_get (pods, namespace-scoped) — no Anthropic call, purely deterministic.
+
+    Returns True  → workload is confirmed broken (zero Ready pods, pods in
+                     CrashLoopBackOff / Error / ImagePullBackOff, or no pods at all).
+    Returns False → workload already looks healthy (Running + Ready pods found),
+                    meaning we could NOT reproduce the failure and a later "pass"
+                    would prove nothing.
+
+    Robustness:
+    - Empty / missing pod list → broken (True).
+    - Non-JSON kubectl output  → broken (True, logged as warning).
+    - Any individual pod whose container state is CrashLoopBackOff, OOMKilled, Error,
+      ImagePullBackOff, or whose "ready" flag is False counts as broken.
+    - A pod is only considered healthy when its phase is Running AND all containers
+      report ready=True.
+    """
+    from ora.tools.kubernetes import kubectl_get  # local import keeps module importable without k8s
+
+    raw = kubectl_get(resource="pods", namespace=sandbox_namespace, label_selector=f"app={workload}")
+    log.debug("assert_repro_broken raw kubectl output (ns=%s workload=%s): %s", sandbox_namespace, workload, raw[:400])
+
+    try:
+        pods = json.loads(raw)
+    except json.JSONDecodeError:
+        log.warning("assert_repro_broken: non-JSON kubectl output for %s/%s — treating as broken", sandbox_namespace, workload)
+        return True
+
+    if not pods:  # empty list → no pods → broken
+        log.info("assert_repro_broken: no pods found for %s/%s — treating as broken", sandbox_namespace, workload)
+        return True
+
+    _BROKEN_REASONS = {"CrashLoopBackOff", "OOMKilled", "Error", "ImagePullBackOff",
+                       "ErrImagePull", "CreateContainerError", "RunContainerError"}
+
+    healthy_pods = 0
+    for pod in pods:
+        status = pod.get("status", {})
+        phase = status.get("phase", "")
+        container_statuses = status.get("containerStatuses", [])
+
+        # Check explicit broken container states
+        for cs in container_statuses:
+            waiting = (cs.get("state") or {}).get("waiting") or {}
+            terminated = (cs.get("state") or {}).get("terminated") or {}
+            reason = waiting.get("reason", "") or terminated.get("reason", "")
+            if reason in _BROKEN_REASONS:
+                log.debug("assert_repro_broken: pod %s has broken container reason=%s", pod.get("name"), reason)
+                # At least one container broken → whole pod is broken, keep looking for healthy ones
+                break
+
+        # A pod is healthy only when Running phase + all containers ready
+        if phase == "Running" and container_statuses:
+            all_ready = all(bool(cs.get("ready", False)) for cs in container_statuses)
+            if all_ready:
+                healthy_pods += 1
+
+    is_broken = healthy_pods == 0
+    log.info("assert_repro_broken: %s/%s healthy_pods=%d → broken=%s", sandbox_namespace, workload, healthy_pods, is_broken)
+    return is_broken
+
+
 def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: str) -> VerificationResult:
-    """Run VerifierAgent against sandbox_namespace. Returns VerificationResult."""
+    """Run VerifierAgent against sandbox_namespace. Returns VerificationResult.
+
+    Captures concrete pre/post pod evidence into pod_status and reason so the audit
+    trail shows the actual pod state observed, not just a summary string.
+    """
     from ora.tools.kubernetes import kubectl_get
     from ora.tools.prometheus import query_prometheus as qp
+
+    # --- Pre-check: snapshot current pod state for audit evidence ---
+    pre_pod_snapshot = kubectl_get(resource="pods", namespace=sandbox_namespace)
+    log.info("verify_sandbox pre-check pods in %s: %s", sandbox_namespace, pre_pod_snapshot[:200])
 
     client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
 
@@ -81,7 +157,8 @@ def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: 
         f"Do NOT base healthy=true on the production alert being absent; "
         f"the sandbox must show positive evidence of health (Running/Ready pods). "
         f"Original alert for context: {alert_name} from namespace {original_namespace}. "
-        f"Call submit_verification when done."
+        f"Call submit_verification when done. Include the pod names and their phases/ready "
+        f"status in the pod_status field so the audit trail is concrete."
     )}]
 
     for _ in range(3):  # max 3 iterations (2 tool calls + submit)
@@ -95,7 +172,12 @@ def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: 
         log.info("verifier iteration stop=%s", response.stop_reason)
 
         if response.stop_reason == "end_turn":
-            return VerificationResult(healthy=False, confidence=0.3, reason="verifier ended without verdict")
+            return VerificationResult(
+                healthy=False,
+                confidence=0.3,
+                reason="verifier ended without verdict",
+                pod_status=f"pre-check snapshot: {pre_pod_snapshot[:500]}",
+            )
 
         messages.append({"role": "assistant", "content": response.content})
         tool_results = []
@@ -104,7 +186,20 @@ def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: 
             if block.type != "tool_use":
                 continue
             if block.name == "submit_verification":
-                return VerificationResult(**{k: block.input[k] for k in VerificationResult.__dataclass_fields__ if k in block.input})
+                # Build result from LLM verdict, then enrich pod_status with pre-check
+                # evidence if the LLM did not populate it with concrete data.
+                result_kwargs = {k: block.input[k] for k in VerificationResult.__dataclass_fields__ if k in block.input}
+                result = VerificationResult(**result_kwargs)
+                # Prepend pre-check snapshot to pod_status so the audit trail always has
+                # concrete evidence regardless of what the LLM summarised.
+                if result.pod_status:
+                    result.pod_status = f"pre:{pre_pod_snapshot[:300]} | post:{result.pod_status}"
+                else:
+                    result.pod_status = f"pre:{pre_pod_snapshot[:300]}"
+                # Ensure reason references concrete pod evidence
+                if result.healthy and "Running" not in result.reason and "Ready" not in result.reason:
+                    result.reason = f"{result.reason} [pods observed: {pre_pod_snapshot[:200]}]"
+                return result
 
             if block.name == "kubectl_get":
                 result = kubectl_get(**block.input)
@@ -117,4 +212,9 @@ def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: 
 
         messages.append({"role": "user", "content": tool_results})
 
-    return VerificationResult(healthy=False, confidence=0.1, reason="max iterations reached without verdict")
+    return VerificationResult(
+        healthy=False,
+        confidence=0.1,
+        reason="max iterations reached without verdict",
+        pod_status=f"pre-check snapshot: {pre_pod_snapshot[:500]}",
+    )

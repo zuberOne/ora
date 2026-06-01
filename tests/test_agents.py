@@ -40,11 +40,14 @@ def test_decision_result_default_confidence():
 
 # ── decide() ────────────────────────────────────────────────────────────────
 
-def _mock_anthropic_response(json_payload: dict):
-    mock_content = MagicMock()
-    mock_content.text = json.dumps(json_payload)
+def _mock_anthropic_response(payload: dict):
+    """Mock a forced submit_decision tool_use response (new pattern)."""
+    block = MagicMock()
+    block.type = "tool_use"
+    block.name = "submit_decision"
+    block.input = payload
     mock_response = MagicMock()
-    mock_response.content = [mock_content]
+    mock_response.content = [block]
     return mock_response
 
 
@@ -71,19 +74,21 @@ def test_decide_rollback():
     assert result.action == "rollback"
 
 
-def test_decide_invalid_json_returns_escalate():
+def test_decide_no_tool_use_returns_escalate():
     verification = VerificationResult(healthy=False, confidence=0.5, reason="unclear")
-    mock_content = MagicMock()
-    mock_content.text = "this is not json at all"
+    # response with only a text block (no submit_decision tool_use) → escalate
+    block = MagicMock()
+    block.type = "text"
+    block.text = "this is not a tool call"
     mock_resp = MagicMock()
-    mock_resp.content = [mock_content]
+    mock_resp.content = [block]
 
     with patch("ora.agents.decision.anthropic.Anthropic") as MockClient:
         MockClient.return_value.messages.create.return_value = mock_resp
         result = decide("some plan", verification)
 
     assert result.action == "escalate"
-    assert "parse error" in result.rationale
+    assert "tool_use" in result.rationale.lower()
 
 
 def test_decide_missing_action_defaults_escalate():
