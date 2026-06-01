@@ -1,5 +1,8 @@
 # Ora
 
+> [!WARNING]  
+> **This is a WIP project — use at your own risk.**
+
 Autonomous on-call agent. It receives Alertmanager webhooks, investigates the
 alert with Claude using read-only tools, and produces a structured triage
 report. With remediation enabled, it can also draft a fix, **prove it in a
