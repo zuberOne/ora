@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import json, logging
 import anthropic
 from ora.config import settings
+from ora.caching import mark_rolling_cache
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +68,7 @@ _VERIFIER_TOOLS = [
             },
             "required": ["healthy", "confidence", "reason"],
         },
+        "cache_control": {"type": "ephemeral"},
     },
 ]
 
@@ -169,10 +171,11 @@ def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: 
     )}]
 
     for _ in range(3):  # max 3 iterations (2 tool calls + submit)
+        mark_rolling_cache(messages)
         response = client.messages.create(
             model="claude-haiku-4-5-20251001",
             max_tokens=1024,
-            system=_VERIFIER_SYSTEM,
+            system=[{"type": "text", "text": _VERIFIER_SYSTEM, "cache_control": {"type": "ephemeral"}}],
             tools=_VERIFIER_TOOLS,
             messages=messages,
         )

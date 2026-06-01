@@ -7,6 +7,7 @@ from pathlib import Path
 import anthropic
 
 from ora.config import settings
+from ora.caching import mark_rolling_cache
 import ora.tools  # noqa: F401 — side-effect: populates TOOL_HANDLERS
 from ora.tools.registry import TOOLS, TOOL_HANDLERS
 
@@ -148,6 +149,9 @@ def run_triage(alert_payload: dict) -> tuple[dict, dict]:
     ]
 
     for iteration in range(settings.max_tool_iterations):
+        # Roll the conversation cache breakpoint to the latest turn so prior
+        # tool outputs (logs, kubectl dumps) are read from cache, not reprocessed.
+        mark_rolling_cache(messages)
         response = client.messages.create(
             model=settings.model,
             max_tokens=16000,

@@ -8,6 +8,7 @@ from pathlib import Path
 import anthropic
 
 from ora.config import settings
+from ora.caching import mark_rolling_cache
 import ora.tools  # noqa: F401 — side-effect: populates TOOL_HANDLERS
 from ora.tools.registry import TOOL_HANDLERS
 
@@ -113,6 +114,8 @@ _PLANNER_TOOLS = [
                 "confidence",
             ],
         },
+        # Cache control on the last tool keeps the whole planner tool list cached.
+        "cache_control": {"type": "ephemeral"},
     },
 ]
 
@@ -219,8 +222,15 @@ def run_remediation_planner(report: dict, alert_payload: dict) -> RemediationPla
         }
     ]
 
+    # Up to MAX_INVESTIGATION free tool-using turns, then one final turn that
+    # FORCES submit_remediation_plan so the planner always returns a plan instead
+    # of burning its whole budget on investigation and ending with nothing.
+    MAX_INVESTIGATION = 6
+
     try:
-        for iteration in range(7):
+        for iteration in range(MAX_INVESTIGATION + 1):
+            mark_rolling_cache(messages)
+            force_submit = iteration == MAX_INVESTIGATION
             response = client.messages.create(
                 model=settings.model,
                 max_tokens=4096,
@@ -232,6 +242,11 @@ def run_remediation_planner(report: dict, alert_payload: dict) -> RemediationPla
                     }
                 ],
                 tools=_PLANNER_TOOLS,
+                tool_choice=(
+                    {"type": "tool", "name": "submit_remediation_plan"}
+                    if force_submit
+                    else {"type": "auto"}
+                ),
                 messages=messages,
             )
 
