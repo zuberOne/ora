@@ -31,10 +31,12 @@ minimal Crossplane claim change that fixes it.
 
 RULES
 1. READ-ONLY investigation. Use list_xrds and get_claim to understand the current
-   state. Use read_repo_file to inspect IaC. Maximum 4 tool calls total.
+   state. Use get_app_source + read_repo_file to inspect IaC. Maximum 6 tool calls
+   total — you MUST call submit_remediation_plan before running out.
 2. Propose a single, minimal claim YAML patch — only fields that must change.
 3. Include rollback YAML (the original values to revert if needed).
-4. Stage in a non-production namespace when possible.
+4. Set staging_namespace to the EXACT namespace from the alert payload (e.g. "ora-test").
+   Never invent a namespace like "ora-staging" — use only what is in the alert.
 5. When ready, call submit_remediation_plan with the structured plan.
 6. If you cannot determine a safe, minimal fix, call submit_remediation_plan with
    confidence=low and explain in action_summary.
@@ -152,7 +154,9 @@ def _remediations_dir() -> Path:
 
 def save_remediation(plan: RemediationPlan) -> Path:
     path = _remediations_dir() / f"{plan.id}.json"
-    path.write_text(json.dumps(asdict(plan), indent=2))
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(asdict(plan), indent=2))
+    tmp.replace(path)  # atomic on Linux — reader never sees a partial file
     return path
 
 
@@ -216,7 +220,7 @@ def run_remediation_planner(report: dict, alert_payload: dict) -> RemediationPla
     ]
 
     try:
-        for iteration in range(4):
+        for iteration in range(7):
             response = client.messages.create(
                 model=settings.model,
                 max_tokens=4096,

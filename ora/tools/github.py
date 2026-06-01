@@ -19,6 +19,8 @@ def _parse_since(since: str) -> str:
 def recent_commits(repo: str, since: str, branch: str = "main") -> str:
     if not settings.github_token:
         return "github_token not configured — set ORA_GITHUB_TOKEN"
+    if not settings.github_org:
+        return "github_org not configured — set ORA_GITHUB_ORG"
 
     since_iso = _parse_since(since)
     url = f"https://api.github.com/repos/{settings.github_org}/{repo}/commits"

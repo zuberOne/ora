@@ -350,6 +350,7 @@ async def list_reports() -> HTMLResponse:
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Ora — Reports</title>
+<meta http-equiv="refresh" content="10">
 <style>{_BASE_STYLE}</style>
 </head>
 <body>
@@ -491,6 +492,7 @@ async def list_remediations_ui() -> HTMLResponse:
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Ora — Remediations</title>
+<meta http-equiv="refresh" content="10">
 <style>{_BASE_STYLE}</style>
 </head>
 <body>
@@ -549,6 +551,7 @@ async def get_remediation_ui(plan_id: str) -> HTMLResponse:
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Ora — Remediation {_escape(plan_id[:8])}</title>
+<meta http-equiv="refresh" content="10">
 <style>{_BASE_STYLE}</style>
 </head>
 <body>
@@ -672,6 +675,7 @@ async def get_remediation_pr(plan_id: str) -> HTMLResponse:
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Ora — PR {_escape(plan_id[:8])}</title>
+<meta http-equiv="refresh" content="10">
 <style>{_BASE_STYLE}
 pre {{ white-space: pre-wrap; word-break: break-word; }}
 .diff-add {{ color: #4ade80; }}
@@ -806,6 +810,7 @@ async def get_report(filename: str) -> HTMLResponse:
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Ora — {alert_name}</title>
+<meta http-equiv="refresh" content="10">
 <style>{_BASE_STYLE}</style>
 </head>
 <body>
