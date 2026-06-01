@@ -282,3 +282,9 @@ The agent loop in `agent.py` needs no changes.
   not full dumps. `reports/` is gitignored.
 - **One incident → one pipeline.** A per-namespace lock prevents concurrent
   remediation of the same workload.
+
+---
+
+## License
+
+[Apache License 2.0](LICENSE). Copyright © 2026 zuberOne.
