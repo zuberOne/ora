@@ -131,7 +131,7 @@ async def run_pipeline(plan) -> PipelineResult:
         dry_result = await asyncio.to_thread(
             apply_to_sandbox, plan.claim_yaml, sandbox_ns, True
         )
-        if "error" in dry_result.lower():
+        if dry_result.lower().startswith("error"):
             raise RuntimeError(f"dry-run failed: {dry_result[:500]}")
 
         # ── 3. Real apply ──────────────────────────────────────────────────

@@ -166,12 +166,18 @@ def apply_to_sandbox(yaml_str: str, namespace: str, dry_run: bool = True) -> str
         cmd = ["kubectl"]
         if settings.kubectl_context:
             cmd += ["--context", settings.kubectl_context]
-        cmd += ["apply", "-f", tmpfile, "-n", namespace]
+        # --server-side --force-conflicts handles partial manifests correctly:
+        # no selector required, and image patches merge into existing Deployments.
+        # Client-side apply fails with "field is immutable" when the fix omits
+        # spec.selector, silently leaving the broken image unchanged.
+        cmd += ["apply", "--server-side", "--force-conflicts", "-f", tmpfile, "-n", namespace]
         if dry_run:
             cmd += ["--dry-run=server"]
 
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
         combined = (result.stdout + result.stderr).strip()
+        if result.returncode != 0:
+            return f"error (rc={result.returncode}): {combined[:2000]}"
         return combined[:2000]
     except Exception as e:
         return f"error applying to sandbox: {e}"
