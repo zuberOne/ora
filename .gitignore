@@ -9,3 +9,6 @@ dist/
 CLAUDE.md
 docs/
 reports/
+
+# Ora-generated remediation outputs (kept local; the GitOps "PR" lives in reports/gitops/)
+demo_deploy/scenarios/manifests/*-remediation.yaml

@@ -1,35 +1,76 @@
 # Ora
 
-Autonomous on-call triage agent. Receives Alertmanager webhooks, investigates alerts using Claude, and produces structured triage reports.
+Autonomous on-call agent. It receives Alertmanager webhooks, investigates the
+alert with Claude using read-only tools, and produces a structured triage
+report. With remediation enabled, it can also draft a fix, **prove it in a
+Crossplane-provisioned sandbox**, and open a **GitOps pull-request artifact**
+for a human to merge.
 
-Built to automate the first 5 minutes of on-call investigation — confirm the alert is real, check for recent changes, correlate logs, and produce a structured report before a human even picks up their phone.
+Built to automate the first five minutes of on-call — confirm the alert is
+real, check for recent changes, correlate logs, and hand the engineer a
+structured report (and optionally a verified fix) before they've finished
+reading the page.
 
 ---
 
 ## How it works
 
 ```
-Alertmanager  →  POST /webhook  →  agent loop  →  submit_report  →  /reports UI
+Alertmanager ─▶ POST /webhook ─▶ triage agent loop ─▶ submit_report ─▶ /reports UI
+                                        │
+                          (if remediation enabled + human-approved)
+                                        ▼
+   sandbox ─▶ seed ─▶ assert-broken ─▶ apply fix ─▶ verify ─▶ decide ─▶ GitOps PR artifact
 ```
 
-1. Alertmanager fires an alert matching `severity=page` and delivers it to Ora's webhook
-2. The agent reads the relevant runbook (if one exists), then queries Prometheus to confirm the alert, checks recent deploys/commits, and fetches pod logs
-3. After at most 8 tool calls, the agent calls `submit_report` with a structured triage report
-4. The report is persisted as JSON and rendered in the dark-theme web UI at `http://localhost:8023/reports`
+### Triage — always on, read-only
+
+1. Alertmanager fires an alert and delivers it to Ora's webhook.
+2. The agent reads the relevant runbook, confirms the alert with Prometheus,
+   checks recent deploys/commits, and pulls pod logs and events — a **bounded
+   loop of at most 8 tool calls**.
+3. It calls `submit_report` with a structured report: probable cause, evidence
+   (each claim cited to its source tool), suggested actions, and the key log
+   lines that explain the failure.
+4. The report is persisted as JSON and rendered at `http://localhost:8023/reports`.
+
+### Remediation — opt-in (`ORA_REMEDIATION_ENABLED=true`)
+
+1. A planner drafts a **minimal** fix (e.g. restore a missing ConfigMap) as a
+   `RemediationPlan`, surfaced in the `/remediations` UI for **human approval**.
+2. On approval, Ora provisions an isolated sandbox namespace via a **Crossplane**
+   `XSandboxEnvironment`, seeds the failing workload, and **asserts it is
+   actually broken first** — the *red* gate, so a no-op fix can't pass.
+3. It applies the fix; a **Haiku verifier** confirms the sandbox is healthy (the
+   *green* gate); a **Sonnet decision agent** (forced tool-use) returns
+   `promote` / `rollback` / `escalate`.
+4. On `promote`, instead of touching production, Ora opens a **local GitOps PR
+   artifact**: the fix YAML plus a PR-body markdown (unified diff + sandbox
+   evidence + decision rationale) under `reports/gitops/`. A human reviews and
+   merges; ArgoCD then syncs it.
+
+A namespace **allowlist** (`ORA_REMEDIABLE_NAMESPACES`) bounds the blast radius —
+anything outside it is refused before a sandbox is even created.
+
+> **Why GitOps, not `kubectl apply`?** The agent's authority is bounded by what a
+> human will merge, the change is reversible by `git revert`, and the PR body is
+> the audit trail. The sandbox proves the fix red→green before it touches the repo.
 
 ---
 
 ## Stack
 
-- **FastAPI** — webhook server, report UI
-- **Anthropic SDK** — Claude claude-opus-4-8 with adaptive thinking and prompt caching
-- **pydantic-settings** — config with `ORA_` env prefix and `.env` support
-- **Tool registry pattern** — `TOOL_HANDLERS` dict populated by importing tool modules; the agent loop is decoupled from individual tool implementations
-- **Kubernetes** — kubectl access for pod inspection, logs, events
-- **Prometheus / VictoriaMetrics** — PromQL for metric confirmation
+- **FastAPI** — webhook receiver + reports/remediations web UI (port `8023`)
+- **Anthropic SDK** — Claude with adaptive thinking and prompt caching. Multi-model:
+  **Opus** (triage + planning), **Sonnet** (decision), **Haiku** (verification)
+- **pydantic-settings** — config via `ORA_` env prefix / `.env`
+- **Kubernetes** — `kubectl` for pod/event/log inspection
+- **Prometheus** — PromQL for alert confirmation
 - **Loki** — LogQL for log correlation
-- **ArgoCD** — deploy history via ArgoCD API
-- **Runbooks** — markdown files in `runbooks/` searched by the `read_runbook` tool
+- **ArgoCD** — app-of-apps GitOps; deploy history via the ArgoCD API
+- **Crossplane** — an `XSandboxEnvironment` XRD + Composition provisions disposable,
+  RBAC-scoped sandbox namespaces for fix verification
+- **Runbooks** — markdown in `runbooks/`, surfaced by the `read_runbook` tool
 
 ---
 
@@ -37,41 +78,52 @@ Alertmanager  →  POST /webhook  →  agent loop  →  submit_report  →  /rep
 
 ```
 ora/
-  agent.py        # Claude agent loop + save_report + cost tracking
-  config.py       # pydantic-settings, ORA_ prefix
-  server.py       # FastAPI: /healthz, /webhook, /reports
-  alertmanager.py # Alertmanager v4 webhook payload schema
-  slack.py        # Slack notification (stub)
+  agent.py                # triage agent loop, cost tracking, save_report
+  config.py               # pydantic-settings (ORA_ prefix)
+  server.py               # FastAPI: /healthz, /webhook, /reports, /remediations
+  alertmanager.py         # Alertmanager v4 webhook payload schema
+  remediation.py          # RemediationPlan dataclass + persistence
+  remediation_pipeline.py # sandbox → verify → decide → promote/rollback orchestration
+  gitops.py               # open_remediation_pr — local-only GitOps PR artifact
+  sweeper.py              # proactive namespace health sweeper (APScheduler)
+  slack.py                # Slack notification
+  agents/
+    verifier.py           # Haiku — is the sandbox healthy? (red→green assertion)
+    decision.py           # Sonnet — promote/rollback/escalate (forced tool-use)
   tools/
-    registry.py   # TOOLS list (10 tools) + TOOL_HANDLERS dict
-    kubernetes.py # kubectl_get, kubectl_describe, kubectl_logs
-    metrics.py    # query_prometheus
-    logs.py       # query_loki
-    git.py        # recent_commits, recent_deploys
-    runbooks.py   # read_runbook
-    infra.py      # read_repo_file (k8s infra repo)
+    registry.py           # TOOLS list + TOOL_HANDLERS dict
+    prometheus.py         # query_prometheus
+    loki.py               # query_loki
+    kubernetes.py         # kubectl_get / kubectl_describe / kubectl_logs
+    github.py             # recent_commits
+    argocd.py             # recent_deploys
+    runbook.py            # read_runbook
+    repo.py               # read_repo_file
+    validator.py          # SSV: validator performance / cluster status / operator health
+    remediation_tools.py  # Crossplane sandbox lifecycle + apply
 demo_deploy/
-  argocd-apps/
-    monitoring.yaml   # kube-prometheus-stack ArgoCD Application
-    ora-demo.yaml     # Root app-of-apps for demo scenarios
+  argocd-apps/            # root apps: monitoring, ora-demo, crossplane, crossplane-providers
+  crossplane/             # XSandboxEnvironment XRD + Composition
+  monitoring-apps/        # kube-prometheus-stack, loki-stack (Helm via ArgoCD)
   scenarios/
-    apps/             # Child ArgoCD Applications (one per scenario)
+    apps/                 # one child ArgoCD Application per scenario
     manifests/
-      broken-worker/  # ErrImagePull scenario + PrometheusRule
-      crashloop/      # CrashLoopBackOff scenario + PrometheusRule
-      cascade/        # DB-down → app-crash cascade + PrometheusRules
-scripts/
-  test_run.py     # Run Ora locally against a fake or real alert payload
-  break.py        # Trigger scenarios by scaling deployments to 0
-  fix.py          # Restore scenarios to healthy state
-  cleanup.py      # Delete scenario workloads from cluster
-runbooks/         # Markdown runbooks (k8s/, infra/, apps/ subdirs)
-reports/          # Generated JSON triage reports (gitignored)
+      broken-worker/      # invalid image  → ImagePullBackOff
+      crashloop/          # busybox exits 1 → CrashLoopBackOff
+      cascade/            # fake-postgres down → fake-app cascade (two alerts)
+      configmap-demo/     # healthy until you delete its ConfigMap (interactive demo)
+  kubernetes/             # NodePort services, Ora RBAC
+runbooks/                 # markdown runbooks (k8s/, infra/, apps/)
+scripts/                  # break/fix/test helpers, live GitOps validation
+tests/                    # pytest suite (mocked kubectl + Anthropic; one live validation script)
+reports/                  # generated JSON reports + GitOps artifacts (gitignored)
 ```
 
 ---
 
-## Tools
+## Tools (19)
+
+**Investigation (read-only)**
 
 | Tool | What it does |
 |---|---|
@@ -83,14 +135,39 @@ reports/          # Generated JSON triage reports (gitignored)
 | `recent_commits` | Git commits to a repo within a time window |
 | `recent_deploys` | ArgoCD sync events for an app |
 | `read_runbook` | Fetch a runbook from `runbooks/` by name |
-| `read_repo_file` | Read a file from the k8s infra repo |
+| `read_repo_file` | Read a file from the infra repo |
+
+**SSV / Ethereum**
+
+| Tool | What it does |
+|---|---|
+| `get_validator_performance` | Validator attestation/proposal performance |
+| `get_ssv_cluster_status` | SSV operator-cluster status |
+| `check_operator_health` | Operator liveness/health check |
+
+**Remediation (Crossplane sandbox)**
+
+| Tool | What it does |
+|---|---|
+| `list_xrds` | List Crossplane composite resource definitions |
+| `get_claim` | Read a composite resource / claim |
+| `create_sandbox` | Provision an `XSandboxEnvironment` namespace |
+| `destroy_sandbox` | Tear a sandbox down |
+| `apply_to_sandbox` | Apply manifests to a sandbox (dry-run or real) |
+| `wait_for_ready` | Block until a workload is Ready (or timeout) |
+
+**Control**
+
+| Tool | What it does |
+|---|---|
 | `submit_report` | Submit the final triage report (ends the investigation) |
 
 ---
 
 ## Quick start
 
-**Requirements**: Python 3.11+, minikube (for local dev), kubectl
+**Requirements**: Python 3.11+, `kubectl`, minikube (for the live demo), an
+Anthropic API key.
 
 ```bash
 git clone https://github.com/zuberOne/ora.git
@@ -104,18 +181,60 @@ cp .env.example .env
 python -m ora.server
 ```
 
-Server runs at `http://localhost:8023`. Reports UI at `http://localhost:8023/reports`.
+Server runs at `http://localhost:8023`; reports UI at `/reports`.
 
-**Test without a live cluster:**
+**Test without a cluster:**
 ```bash
 python scripts/test_run.py --fake
 ```
 
-**Test with minikube (real alerts):**
+**Run the test suite:**
 ```bash
-python scripts/test_run.py --crashloop   # inject a crashloop alert payload
-python scripts/test_run.py --cascade     # inject a cascade failure payload
+python -m pytest tests/ -q
 ```
+
+---
+
+## Demo (minikube + ArgoCD)
+
+`demo_deploy/` is an ArgoCD **app-of-apps** that declaratively manages four
+broken-workload scenarios. ArgoCD keeps them synced into a broken state, so
+alerts fire deterministically and Ora keeps investigating.
+
+```bash
+minikube start --cpus 4 --memory 8192 --driver docker
+git clone https://github.com/zuberOne/ora.git && cd ora
+./setup.sh          # installs ArgoCD, monitoring stack, Crossplane, demo scenarios
+echo "ORA_ANTHROPIC_API_KEY=sk-ant-..." >> .env
+source .venv/bin/activate && python -m ora.server
+```
+
+This repo is **public**, so ArgoCD syncs it **without any credentials** — no
+GitHub account or token is needed to run the demo. (Fork it and repoint the
+`repoURL`s only if you want to push your own changes; see `INSTALL.md`.)
+
+Scenarios that fire automatically once synced:
+
+- `ora-demo-broken-worker` — invalid image → `BrokenWorkerDown`
+- `ora-demo-crashloop` — busybox exits 1 → `CrashWorkerCrashLooping`
+- `ora-demo-cascade` — fake-postgres fails → fake-app cascade → two alerts
+- `configmap-demo` — healthy until you `kubectl delete configmap demo-app-config -n ora-test`; the interactive **break → remediate** demo
+
+**Full pipeline:**
+```
+ArgoCD syncs broken workloads
+  → Prometheus fires PrometheusRule alerts
+    → Alertmanager delivers to http://host.minikube.internal:8023/webhook
+      → Ora investigates → report at http://localhost:8023/reports
+        → (opt-in) sandbox-verified fix → GitOps PR artifact
+```
+
+| Service | URL |
+|---|---|
+| Ora UI | `http://localhost:8023/reports` |
+| Prometheus | `http://$(minikube ip):30090` |
+| Loki | `http://$(minikube ip):30300` |
+| ArgoCD UI | `https://localhost:44380` |
 
 ---
 
@@ -124,60 +243,42 @@ python scripts/test_run.py --cascade     # inject a cascade failure payload
 | Variable | Default | Description |
 |---|---|---|
 | `ORA_ANTHROPIC_API_KEY` | *(required)* | Anthropic API key |
-| `ORA_PROMETHEUS_URL` | `http://victoriametrics:8428` | Prometheus/VictoriaMetrics base URL |
+| `ORA_PROMETHEUS_URL` | `http://victoriametrics:8428` | Prometheus base URL |
 | `ORA_LOKI_URL` | `http://loki:3100` | Loki base URL |
-| `ORA_RUNBOOKS_DIR` | `runbooks/` (repo root) | Path to runbooks directory |
-| `ORA_INFRA_REPO_DIR` | *(empty)* | Path to k8s infra repo for `read_repo_file` |
-| `ORA_REPORTS_DIR` | `reports/` (repo root) | Where to persist JSON reports |
+| `ORA_ARGOCD_URL` / `ORA_ARGOCD_TOKEN` | *(empty)* | ArgoCD API for `recent_deploys` |
+| `ORA_GITHUB_TOKEN` / `ORA_GITHUB_ORG` | *(empty)* | GitHub read PAT + org for `recent_commits` (optional) |
+| `ORA_MODEL` | `claude-opus-4-8` | Triage/planning model |
 | `ORA_MAX_TOOL_ITERATIONS` | `8` | Max tool calls per investigation |
-| `ORA_MODEL` | `claude-opus-4-8` | Claude model to use |
+| `ORA_KUBECTL_CONTEXT` | `minikube` | kubectl context |
+| `ORA_DEDUP_WINDOW_MINUTES` | `30` | Suppress duplicate alerts within this window |
+| `ORA_REMEDIATION_ENABLED` | `false` | Enable the sandbox→verify→GitOps remediation pipeline |
+| `ORA_REMEDIABLE_NAMESPACES` | `[]` | Blast-radius allowlist (JSON list) |
 | `ORA_SLACK_WEBHOOK_URL` | *(empty)* | Slack incoming webhook (optional) |
-
----
-
-## Demo setup (minikube + ArgoCD)
-
-The `demo_deploy/` directory contains an ArgoCD app-of-apps that manages three broken workload scenarios declaratively. Once applied, ArgoCD keeps the broken workloads synced — which means alerts keep firing and Ora keeps investigating.
-
-**Apply the root app:**
-```bash
-# Add repo credentials to ArgoCD first (private repo)
-argocd repo add https://github.com/zuberOne/ora.git \
-  --username zuberOne --password <GITHUB_PAT>
-
-kubectl apply -f demo_deploy/argocd-apps/ora-demo.yaml
-```
-
-ArgoCD will sync three child Applications into the `ora-test` namespace:
-- `ora-demo-broken-worker` — pod with invalid image, fires `BrokenWorkerDown`
-- `ora-demo-crashloop` — busybox exits 1 on startup, fires `CrashWorkerCrashLooping`
-- `ora-demo-cascade` — fake-postgres fails → fake-app loses connection, fires two alerts
-
-**Full pipeline:**
-```
-ArgoCD syncs broken workloads
-  → Prometheus fires PrometheusRule alerts
-    → Alertmanager delivers to http://host.minikube.internal:8023/webhook
-      → Ora investigates
-        → Report appears at http://localhost:8023/reports
-```
 
 ---
 
 ## Adding a tool
 
-1. Create a handler function in `ora/tools/your_module.py`
-2. Register it: `from ora.tools.registry import TOOL_HANDLERS; TOOL_HANDLERS["your_tool"] = your_handler`
-3. Add the tool schema to `TOOLS` in `ora/tools/registry.py`
-4. Import your module in `ora/tools/__init__.py`
+1. Write a handler in `ora/tools/your_module.py`.
+2. Register it: `TOOL_HANDLERS["your_tool"] = your_handler`.
+3. Add the tool schema to `TOOLS` in `ora/tools/registry.py`.
+4. Import your module in `ora/tools/__init__.py`.
 
-The agent loop in `agent.py` requires no changes.
+The agent loop in `agent.py` needs no changes.
 
 ---
 
-## Production notes
+## Design notes
 
-- Log access is intentionally restricted by Kubernetes RBAC — the Ora ServiceAccount only has `get`/`list`/`watch` on pods and logs in allowed namespaces
-- Reports contain verbatim log excerpts (3-10 lines max) — Ora's system prompt instructs the agent to copy only the lines that explain the failure, not dump full logs
-- The `reports/` directory is gitignored; in production, mount a persistent volume or ship reports to object storage
-- `repeat_interval` in Alertmanager config controls how often Ora re-investigates the same firing alert — set to `1h`+ in production to avoid duplicate reports
+- **Read-only by default.** Remediation is off unless `ORA_REMEDIATION_ENABLED=true`,
+  and even then it's gated on human approval and a namespace allowlist.
+- **Honest verification.** The sandbox is asserted *broken* before the fix
+  (red→green), so a fix that does nothing cannot pass.
+- **GitOps over direct apply.** `promote` opens a reviewable PR artifact rather
+  than mutating a cluster ArgoCD manages — no drift, reversible, auditable.
+- **Local-only PR.** `github_pr_enabled=false` by default; the PR is a local
+  artifact (diff + evidence). Real GitHub PRs are a future hook behind a token.
+- **Scoped logs.** Reports copy only the 3–10 log lines that explain the failure,
+  not full dumps. `reports/` is gitignored.
+- **One incident → one pipeline.** A per-namespace lock prevents concurrent
+  remediation of the same workload.

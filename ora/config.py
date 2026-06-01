@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     loki_url: str = "http://loki:3100"
     slack_webhook_url: str = ""
     github_token: str = ""
-    github_org: str = "HerodotusDev"
+    github_org: str = ""
     argocd_url: str = "http://argocd-server"
     argocd_token: str = ""
     runbooks_dir: str = str(Path(__file__).parent.parent / "runbooks")

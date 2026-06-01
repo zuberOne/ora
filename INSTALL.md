@@ -15,10 +15,13 @@
 ```bash
 minikube start --cpus 4 --memory 8192 --driver docker
 git clone https://github.com/zuberOne/ora.git && cd ora
-
-# optional: pass a GitHub PAT to add private repo credentials to ArgoCD
-GH_PAT=ghp_... ./setup.sh
+./setup.sh
 ```
+
+The repo is **public**, so ArgoCD syncs it with no credentials — you don't need a
+GitHub account or token to run the demo. Only pass `GH_PAT=ghp_... ./setup.sh` if
+you forked into a *private* repo (and repointed the `repoURL`s / set
+`ORA_REPO_URL`, `ORA_REPO_USER`).
 
 `setup.sh` installs ArgoCD, deploys the full monitoring stack (Prometheus +
 Alertmanager + Loki + Promtail) and demo scenarios, generates an ArgoCD API

@@ -79,21 +79,23 @@ else
   ok "ArgoCD token generated"
 fi
 
-# ── 4. Optional: add private GitHub repo ──────────────────────────────────────
-# Resolve token from: explicit GH_PAT > GH_TOKEN > GITHUB_TOKEN > ORA_GITHUB_TOKEN in .env
+# ── 4. Repo credentials for ArgoCD — only needed for a PRIVATE fork ───────────
+# The upstream repo is public, so ArgoCD syncs it with no credentials. Provide a
+# token (GH_PAT > GH_TOKEN > GITHUB_TOKEN > ORA_GITHUB_TOKEN in .env) only if you
+# forked into a private repo. Override the URL/user with ORA_REPO_URL / ORA_REPO_USER.
 _GH_TOKEN="${GH_PAT:-${GH_TOKEN:-${GITHUB_TOKEN:-}}}"
 if [[ -z "$_GH_TOKEN" ]] && [[ -f .env ]]; then
   _GH_TOKEN=$(grep '^ORA_GITHUB_TOKEN=' .env | cut -d= -f2-)
 fi
 
 if [[ -n "$_GH_TOKEN" ]]; then
-  info "Adding GitHub repo credentials to ArgoCD"
-  argocd repo add https://github.com/zuberOne/ora.git \
-    --username zuberOne --password "$_GH_TOKEN" --grpc-web 2>/dev/null \
+  info "Adding GitHub repo credentials to ArgoCD (private-fork mode)"
+  argocd repo add "${ORA_REPO_URL:-https://github.com/zuberOne/ora.git}" \
+    --username "${ORA_REPO_USER:-zuberOne}" --password "$_GH_TOKEN" --grpc-web 2>/dev/null \
     || warn "repo add failed (may already exist)"
   ok "GitHub repo added"
 else
-  warn "No GitHub token found — skipping repo credential (set GH_TOKEN, GITHUB_TOKEN, or ORA_GITHUB_TOKEN in .env)"
+  ok "Public repo — no ArgoCD credential needed"
 fi
 
 # ── 5. Deploy monitoring stack ────────────────────────────────────────────────
@@ -114,6 +116,25 @@ kubectl apply -f demo_deploy/kubernetes/loki-nodeport.yaml
 # ── 6. Deploy demo scenarios ──────────────────────────────────────────────────
 info "Applying ora-demo app-of-apps (broken workload scenarios)"
 kubectl apply -f demo_deploy/argocd-apps/ora-demo.yaml
+
+# ── 6b. Crossplane + sandbox XRD (only needed for the remediation demo) ───────
+info "Installing Crossplane and the sandbox XRD (optional — for remediation)"
+kubectl apply -f demo_deploy/argocd-apps/crossplane.yaml           || warn "crossplane app apply failed"
+kubectl apply -f demo_deploy/argocd-apps/crossplane-providers.yaml || warn "crossplane-providers apply failed"
+info "Waiting for Crossplane CRDs (up to 5 min)"
+for _ in $(seq 1 30); do
+  kubectl get crd compositeresourcedefinitions.apiextensions.crossplane.io &>/dev/null && break
+  echo -n "."; sleep 10
+done
+if kubectl get crd compositeresourcedefinitions.apiextensions.crossplane.io &>/dev/null; then
+  echo " ✓"
+  kubectl apply -f demo_deploy/crossplane/xrd-sandbox.yaml         || warn "XRD apply failed"
+  sleep 5
+  kubectl apply -f demo_deploy/crossplane/composition-sandbox.yaml || warn "Composition apply failed"
+  ok "Crossplane sandbox XRD installed"
+else
+  warn "Crossplane not ready — skipping XRD (apply demo_deploy/crossplane/ manually later for remediation)"
+fi
 
 # ── 7. Apply RBAC for Ora ─────────────────────────────────────────────────────
 if [[ -f demo_deploy/kubernetes/rbac.yaml ]]; then
