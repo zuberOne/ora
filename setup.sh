@@ -113,27 +113,42 @@ echo " ✓"
 kubectl apply -f demo_deploy/kubernetes/prometheus-nodeport.yaml
 kubectl apply -f demo_deploy/kubernetes/loki-nodeport.yaml
 
-# ── 6. Deploy demo scenarios ──────────────────────────────────────────────────
-info "Applying ora-demo app-of-apps (broken workload scenarios)"
-kubectl apply -f demo_deploy/argocd-apps/ora-demo.yaml
+# ── 6. Demo scenarios — NOT auto-deployed (deploy them yourself) ──────────────
+# The broken-workload scenarios are intentionally left out so you control which
+# alerts fire and when. Deploy them by hand — see INSTALL.md → "Deploy demo
+# scenarios". All at once: kubectl apply -f demo_deploy/argocd-apps/ora-demo.yaml
+info "Demo scenarios — deploy them yourself (see INSTALL.md)"
 
 # ── 6b. Crossplane + sandbox XRD (only needed for the remediation demo) ───────
-info "Installing Crossplane and the sandbox XRD (optional — for remediation)"
-kubectl apply -f demo_deploy/argocd-apps/crossplane.yaml           || warn "crossplane app apply failed"
-kubectl apply -f demo_deploy/argocd-apps/crossplane-providers.yaml || warn "crossplane-providers apply failed"
+# The ArgoCD apps manage Crossplane declaratively, but we also apply the function
+# and provider directly so they are healthy before the XRD/Composition are installed.
+# Ordering matters: function + provider must be Healthy before ProviderConfig/XRD/Composition.
+info "Installing Crossplane function + provider (optional — for remediation demo)"
+kubectl apply -f demo_deploy/argocd-apps/crossplane.yaml           || warn "crossplane ArgoCD app apply failed"
 info "Waiting for Crossplane CRDs (up to 5 min)"
+_crossplane_ready=false
 for _ in $(seq 1 30); do
-  kubectl get crd compositeresourcedefinitions.apiextensions.crossplane.io &>/dev/null && break
+  kubectl get crd compositeresourcedefinitions.apiextensions.crossplane.io &>/dev/null && { _crossplane_ready=true; break; }
   echo -n "."; sleep 10
 done
-if kubectl get crd compositeresourcedefinitions.apiextensions.crossplane.io &>/dev/null; then
+if [[ "$_crossplane_ready" == "true" ]]; then
   echo " ✓"
-  kubectl apply -f demo_deploy/crossplane/xrd-sandbox.yaml         || warn "XRD apply failed"
-  sleep 5
-  kubectl apply -f demo_deploy/crossplane/composition-sandbox.yaml || warn "Composition apply failed"
+  info "Installing function-patch-and-transform and provider-kubernetes"
+  kubectl apply -f demo_deploy/crossplane/function-patch-and-transform.yaml || warn "function apply failed"
+  kubectl apply -f demo_deploy/crossplane/provider-kubernetes.yaml          || warn "provider apply failed"
+  info "Waiting for function + provider to become healthy (up to 3 min)"
+  kubectl wait --for=condition=Healthy function/function-patch-and-transform --timeout=180s 2>/dev/null \
+    || warn "function-patch-and-transform not healthy — sandbox may fail"
+  kubectl wait --for=condition=Healthy provider/provider-kubernetes --timeout=180s 2>/dev/null \
+    || warn "provider-kubernetes not healthy — sandbox may fail"
+  info "Applying ProviderConfig, XRD, and Composition"
+  kubectl apply -f demo_deploy/crossplane/providerconfig-kubernetes.yaml    || warn "ProviderConfig apply failed"
+  kubectl apply -f demo_deploy/crossplane/xrd-sandbox.yaml                  || warn "XRD apply failed"
+  kubectl apply -f demo_deploy/crossplane/composition-sandbox.yaml          || warn "Composition apply failed"
+  kubectl apply -f demo_deploy/argocd-apps/crossplane-providers.yaml        || warn "crossplane-providers ArgoCD app apply failed"
   ok "Crossplane sandbox XRD installed"
 else
-  warn "Crossplane not ready — skipping XRD (apply demo_deploy/crossplane/ manually later for remediation)"
+  warn "Crossplane not ready — skipping (apply demo_deploy/crossplane/ manually later; see INSTALL.md §4b)"
 fi
 
 # ── 7. Apply RBAC for Ora ─────────────────────────────────────────────────────
@@ -144,7 +159,7 @@ fi
 
 # ── 8. Wait for apps to sync ──────────────────────────────────────────────────
 info "Waiting for ArgoCD apps to sync (up to 5 min)"
-for app in monitoring-stack ora-demo; do
+for app in monitoring-stack; do
   echo -n "  waiting for $app"
   for _ in $(seq 1 30); do
     status=$(argocd app get "$app" --grpc-web 2>/dev/null | grep "Sync Status:" | awk '{print $3}' || echo "Unknown")
@@ -194,6 +209,11 @@ echo
 echo "Start Ora:"
 echo "  source .venv/bin/activate"
 echo "  python -m ora.server"
+echo
+echo -e "${YELLOW}Deploy demo scenarios yourself (not auto-deployed):${NC}"
+echo "  kubectl apply -f demo_deploy/argocd-apps/ora-demo.yaml          # all scenarios"
+echo "  kubectl apply -f demo_deploy/scenarios/apps/crashloop.yaml      # just one"
+echo "  # see INSTALL.md → 'Deploy demo scenarios'"
 echo
 echo "Run a test:"
 echo "  python scripts/test_run.py --crashloop"

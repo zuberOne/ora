@@ -6,7 +6,7 @@ metadata:
   labels:
     app: demo-app
 spec:
-  replicas: 2
+  replicas: 1
   selector:
     matchLabels:
       app: demo-app
@@ -44,3 +44,4 @@ spec:
         - name: config
           configMap:
             name: demo-app-config
+            optional: true    # pod starts even if ConfigMap is absent; script then exits 1 → CrashLoopBackOff

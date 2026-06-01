@@ -105,10 +105,10 @@ _ASCII_LOGO = """
   ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝
   autonomous on-call agent"""
 
-_NAV = f"""<nav style="display:flex;gap:2rem;align-items:center;padding:0.6rem 0 0.8rem;margin-bottom:1rem;border-bottom:1px solid #2a2a2a;font-size:0.9rem">
+_NAV = f"""<nav style="display:flex;gap:2rem;align-items:center;padding:0.6rem 0 0.8rem;margin-bottom:1rem;border-bottom:1px solid #2a2a2a;font-size:1.05rem">
   <pre style="color:#6366f1;font-size:0.85rem;line-height:1.15;margin:0;white-space:pre">{_ASCII_LOGO}</pre>
-  <a href="/reports" style="color:#a3a3a3;text-decoration:none">Alerts</a>
-  <a href="/remediations" style="color:#a3a3a3;text-decoration:none">Remediations</a>
+  <a href="/reports" style="color:#a3a3a3;text-decoration:none;font-weight:600">Alerts</a>
+  <a href="/remediations" style="color:#a3a3a3;text-decoration:none;font-weight:600">Remediations</a>
 </nav>"""
 
 _BASE_STYLE = """
@@ -437,6 +437,13 @@ async def list_remediations_ui() -> HTMLResponse:
               <form method="post" action="/remediations/{_escape(p.id)}/reject" style="display:inline;margin-left:4px">
                 <button class="feedback-btn inaccurate" type="submit" style="padding:2px 10px;font-size:0.8rem">&#10007; Reject</button>
               </form>"""
+        delete_btn = f"""
+              <form method="post" action="/remediations/{_escape(p.id)}/delete"
+                    style="display:inline;margin-left:4px"
+                    onsubmit="return confirm('Delete this remediation plan?')">
+                <button class="btn-clear" type="submit"
+                        style="padding:2px 8px;font-size:0.75rem">&#x2715;</button>
+              </form>"""
         rows.append(
             f"""<tr>
               <td class="ts">{ts}</td>
@@ -444,7 +451,7 @@ async def list_remediations_ui() -> HTMLResponse:
               <td class="cause">{action}</td>
               <td>{_confidence_badge(p.confidence)}</td>
               <td>{status_badge}</td>
-              <td>{approve_btn}</td>
+              <td>{approve_btn}{delete_btn}</td>
             </tr>"""
         )
 
@@ -605,6 +612,17 @@ async def reject_remediation(plan_id: str) -> RedirectResponse:
     save_remediation(plan)
     log.info("remediation plan rejected: %s", plan_id)
     return RedirectResponse(url=f"/remediations/{plan_id}", status_code=303)
+
+
+@app.post("/remediations/{plan_id}/delete")
+async def delete_remediation(plan_id: str) -> RedirectResponse:
+    if "/" in plan_id or "\\" in plan_id or plan_id.startswith("."):
+        raise HTTPException(status_code=400, detail="Invalid plan id")
+    path = Path(settings.reports_dir) / "remediations" / f"{plan_id}.json"
+    if path.exists():
+        path.unlink()
+        log.info("remediation plan deleted: %s", plan_id)
+    return RedirectResponse(url="/remediations", status_code=303)
 
 
 @app.get("/reports/{filename}", response_class=HTMLResponse)
