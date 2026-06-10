@@ -1,6 +1,7 @@
 import json
 import subprocess
 from ora.config import settings
+from ora.redaction import redact_logs
 from ora.tools.registry import TOOL_HANDLERS
 
 
@@ -9,7 +10,9 @@ def _run(*args: str, max_bytes: int = 32_000) -> str:
     if settings.kubectl_context:
         cmd += ["--context", settings.kubectl_context]
     cmd += list(args)
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, timeout=settings.kubectl_timeout_seconds
+    )
     out = result.stdout + result.stderr
     if len(out) > max_bytes:
         out = out[:max_bytes] + f"\n[truncated — {len(out) - max_bytes} bytes omitted]"
@@ -58,7 +61,10 @@ def kubectl_logs(pod: str, namespace: str, container: str | None = None, tail: i
     args = ["logs", pod, "-n", namespace, f"--tail={tail}"]
     if container:
         args += ["-c", container]
-    return _run(*args)
+    raw = _run(*args)
+    # Redaction boundary: only allowlisted sources (psql/rabbit) leave the cluster
+    # with their log bodies intact; everything else is redacted to counts only.
+    return redact_logs(source=pod, namespace=namespace, workload=container or pod, text=raw)
 
 
 TOOL_HANDLERS["kubectl_get"] = kubectl_get
