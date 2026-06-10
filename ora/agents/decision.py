@@ -62,7 +62,7 @@ def decide(plan_summary: str, verification: VerificationResult) -> tuple[Decisio
 
     try:
         response = client.messages.create(
-            model="claude-sonnet-4-6",
+            model=settings.decision_model,
             max_tokens=512,
             system=_DECISION_SYSTEM,
             tools=_DECISION_TOOLS,

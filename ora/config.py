@@ -19,9 +19,59 @@ class Settings(BaseSettings):
     remediation_enabled: bool = False
     dedup_window_minutes: int = 30
     max_tool_iterations: int = 8
-    model: str = "claude-opus-4-8"
+    model: str = "claude-opus-4-8"  # legacy default; superseded by the per-stage models below
     watched_namespaces: list = []
     sweep_interval_minutes: int = 60
+
+    # ── Prod rollout posture ──────────────────────────────────────────────
+    # shadow_mode=True (Week 1 default): triage + notify ONLY, never write to a
+    # cluster. The remediation pipeline refuses to run while this is set.
+    shadow_mode: bool = True
+    # Public base URL of the Ora UI, used to deep-link Slack messages to a report.
+    public_base_url: str = ""
+
+    # ── Runtime model topology (cost-tuned, infra-only triage) ────────────
+    # Haiku classifier → Sonnet triage → Opus only on low-confidence escalation;
+    # Sonnet decision; Haiku verifier. See ora/agents/*.
+    classifier_model: str = "claude-haiku-4-5-20251001"
+    triage_model: str = "claude-sonnet-4-6"
+    escalation_model: str = "claude-opus-4-8"
+    planner_model: str = "claude-sonnet-4-6"
+    decision_model: str = "claude-sonnet-4-6"
+    verifier_model: str = "claude-haiku-4-5-20251001"
+    # Triage confidences that trigger an Opus escalation re-run.
+    triage_escalation_confidences: list = ["low"]
+    classifier_enabled: bool = True
+
+    # ── Log/data redaction boundary (prod-safety gate) ────────────────────
+    # Only logs from sources matching log_allowlist may leave the cluster to the
+    # Anthropic API; every other log body is redacted. Secret patterns are always
+    # scrubbed, even on allowlisted sources. Empty redaction_patterns = use the
+    # built-in defaults in ora/redaction.py.
+    log_allowlist: list = ["psql", "postgres", "rabbit", "rabbitmq"]
+    redaction_patterns: list = []
+
+    # ── Skills (Claude Code Agent Skills: SKILL.md + frontmatter) ─────────
+    # Repo roots or .claude/skills dirs; Ora rglobs for SKILL.md under each.
+    skills_dirs: list = []
+
+    # ── Persistence + auth ────────────────────────────────────────────────
+    # SQLite-backed dedup + incident index so a restart doesn't re-triage.
+    state_db_path: str = str(Path(__file__).parent.parent / "reports" / "ora.db")
+    # If set, all routes except /healthz require Authorization: Bearer <token>.
+    api_token: str = ""
+
+    # ── Cluster-reachability watchdog (Ora's external vantage point) ──────
+    watchdog_enabled: bool = True
+    watchdog_interval_minutes: int = 2
+
+    # ── Centralized timeouts / retries (were scattered, hardcoded) ────────
+    http_timeout_seconds: int = 10
+    http_retries: int = 2
+    kubectl_timeout_seconds: int = 15
+    apply_timeout_seconds: int = 30
+    sandbox_create_timeout_seconds: int = 120
+    wait_ready_timeout_seconds: int = 120
     # ── GitOps remediation (Phase 4) ──────────────────────────────────────
     # Local-only: the harness blocks gh/git push/commit/add and api.github.com.
     # open_remediation_pr writes the fix into gitops_repo_dir under

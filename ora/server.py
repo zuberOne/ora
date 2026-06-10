@@ -7,27 +7,50 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI, BackgroundTasks, Form, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import FastAPI, BackgroundTasks, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from ora.agent import run_triage, save_report
+from ora.agent import triage_with_routing, save_report
 from ora.alertmanager import AlertmanagerWebhook
 from ora.config import settings
 from ora.remediation import run_remediation_planner, save_remediation
 from ora.remediation_pipeline import run_pipeline
 from ora.slack import post_to_slack
 from ora.sweeper import start_sweeper
+from ora.watchdog import start_watchdog
+from ora import store
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    store.init_db()
     start_sweeper(app)
+    # Ora's external-vantage payoff: detect when the k8s API itself is unreachable.
+    start_watchdog(app, _handle)
     yield
 
 
 app = FastAPI(title="Ora", version="0.1.0", lifespan=lifespan)
 log = logging.getLogger(__name__)
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    """Require 'Authorization: Bearer <api_token>' on every route except GET /healthz.
+
+    When settings.api_token is empty the middleware is a no-op (dev mode).
+    """
+    token = settings.api_token
+    if token and request.url.path != "/healthz":
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header != f"Bearer {token}":
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Unauthorized"},
+            )
+    return await call_next(request)
+
 
 _dedup_cache: dict[str, datetime] = {}
 
@@ -74,17 +97,20 @@ async def webhook(payload: AlertmanagerWebhook, bg: BackgroundTasks):
         return {"ack": "ignored_resolved"}
 
     fingerprints = [a.fingerprint for a in payload.alerts]
-    now = datetime.now(timezone.utc)
-    window_seconds = settings.dedup_window_minutes * 60
     if fingerprints and all(
-        fp in _dedup_cache and (now - _dedup_cache[fp]).total_seconds() < window_seconds
+        store.seen_recently(fp, settings.dedup_window_minutes)
         for fp in fingerprints
     ):
         log.debug("deduplicated alert group %s", fingerprints)
         return {"ack": "deduplicated", "reason": "seen within window"}
 
+    # Derive alert_name / namespace for store metadata (best-effort).
+    _ns = _payload_namespace(payload.model_dump())
+    _aname = ""
+    if payload.alerts:
+        _aname = (payload.alerts[0].labels or {}).get("alertname", "")
     for fp in fingerprints:
-        _dedup_cache[fp] = now
+        store.mark_seen(fp, alert_name=_aname, namespace=_ns)
 
     bg.add_task(_handle, payload.model_dump())
     return {"ack": "queued", "alert_count": len(payload.alerts)}
@@ -522,23 +548,54 @@ async def get_remediation_ui(plan_id: str) -> HTMLResponse:
 
     status_badge = _status_marker(plan.status)
 
+    edit_form = f"""
+<div id="edit-form" style="display:none;margin-top:1.5rem">
+<form method="post" action="/remediations/{_escape(plan_id)}/edit">
+  <div style="margin-bottom:0.75rem">
+    <label style="display:block;font-size:0.8rem;color:#a3a3a3;margin-bottom:4px">Action Summary</label>
+    <textarea name="action_summary" rows="4" style="width:100%;background:#1a1a1a;color:#e5e5e5;border:1px solid #333;border-radius:6px;padding:8px;font-family:inherit;font-size:0.9rem;box-sizing:border-box">{_escape(plan.action_summary)}</textarea>
+  </div>
+  <div style="margin-bottom:0.75rem">
+    <label style="display:block;font-size:0.8rem;color:#a3a3a3;margin-bottom:4px">Staging Namespace</label>
+    <input name="staging_namespace" value="{_escape(plan.staging_namespace)}" style="width:100%;background:#1a1a1a;color:#e5e5e5;border:1px solid #333;border-radius:6px;padding:8px;font-family:monospace;font-size:0.9rem;box-sizing:border-box">
+  </div>
+  <div style="margin-bottom:0.75rem">
+    <label style="display:block;font-size:0.8rem;color:#a3a3a3;margin-bottom:4px">Target Workload</label>
+    <input name="target_workload" value="{_escape(plan.target_workload)}" style="width:100%;background:#1a1a1a;color:#e5e5e5;border:1px solid #333;border-radius:6px;padding:8px;font-family:monospace;font-size:0.9rem;box-sizing:border-box">
+  </div>
+  <div style="margin-bottom:0.75rem">
+    <label style="display:block;font-size:0.8rem;color:#a3a3a3;margin-bottom:4px">Claim YAML</label>
+    <textarea name="claim_yaml" rows="12" style="width:100%;background:#1a1a1a;color:#e5e5e5;border:1px solid #333;border-radius:6px;padding:8px;font-family:monospace;font-size:0.85rem;box-sizing:border-box">{_escape(plan.claim_yaml)}</textarea>
+  </div>
+  <div style="margin-bottom:0.75rem">
+    <label style="display:block;font-size:0.8rem;color:#a3a3a3;margin-bottom:4px">Rollback YAML</label>
+    <textarea name="rollback_yaml" rows="8" style="width:100%;background:#1a1a1a;color:#e5e5e5;border:1px solid #333;border-radius:6px;padding:8px;font-family:monospace;font-size:0.85rem;box-sizing:border-box">{_escape(plan.rollback_yaml)}</textarea>
+  </div>
+  <div style="display:flex;gap:12px">
+    <button class="feedback-btn accurate" type="submit">&#10003; Save Changes</button>
+    <button class="feedback-btn" type="button" onclick="document.getElementById('edit-form').style.display='none'">Cancel</button>
+  </div>
+</form>
+</div>"""
+
     action_buttons = ""
     if plan.status == "pending":
         action_buttons = f"""
-<div style="margin-top:1rem;display:flex;gap:12px">
+<div style="margin-top:1rem;display:flex;gap:12px;flex-wrap:wrap">
   <form method="post" action="/remediations/{_escape(plan_id)}/approve">
     <button class="feedback-btn accurate" type="submit">&#10003; Approve &amp; Run</button>
   </form>
   <form method="post" action="/remediations/{_escape(plan_id)}/reject">
     <button class="feedback-btn inaccurate" type="submit">&#10007; Reject</button>
   </form>
+  <button class="feedback-btn" type="button" style="border-color:#f59e0b;color:#f59e0b" onclick="var f=document.getElementById('edit-form');f.style.display=f.style.display==='none'?'block':'none'">&#9998; Edit Plan</button>
 </div>"""
     elif plan.status != "rejected":
         pr_link = ""
         if plan.pr_url and Path(plan.pr_url).exists():
             pr_link = f'<button class="feedback-btn" style="border-color:#6366f1;color:#6366f1" onclick="window.location.href=\'/remediations/{_escape(plan_id)}/pr\'">&#8599; View PR</button>'
         action_buttons = f"""
-<div style="margin-top:1rem;display:flex;gap:12px;align-items:center">
+<div style="margin-top:1rem;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
   <form method="post" action="/remediations/{_escape(plan_id)}/run">
     <button class="feedback-btn accurate" type="submit">&#9654; Re-run Pipeline</button>
   </form>
@@ -546,13 +603,20 @@ async def get_remediation_ui(plan_id: str) -> HTMLResponse:
     <button class="feedback-btn" type="submit" style="border-color:#a855f7;color:#a855f7">&#8734; Run Until Resolved</button>
   </form>
   {pr_link}
+  <button class="feedback-btn" type="button" style="border-color:#f59e0b;color:#f59e0b" onclick="var f=document.getElementById('edit-form');f.style.display=f.style.display==='none'?'block':'none'">&#9998; Edit Plan</button>
 </div>"""
 
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Ora — Remediation {_escape(plan_id[:8])}</title>
-<meta http-equiv="refresh" content="10">
 <style>{_BASE_STYLE}</style>
+<script>
+  // Auto-refresh every 10s, but pause while the edit form is open.
+  setInterval(function() {{
+    var f = document.getElementById('edit-form');
+    if (!f || f.style.display === 'none') location.reload();
+  }}, 10000);
+</script>
 </head>
 <body>
 {_NAV}
@@ -563,6 +627,7 @@ async def get_remediation_ui(plan_id: str) -> HTMLResponse:
 </div>
 
 {action_buttons}
+{edit_form}
 
 {"<h2>Pipeline Result</h2><div class='card' style='white-space:pre-wrap'>" + _escape(plan.notes) + "</div>" if plan.notes else ""}
 
@@ -646,6 +711,35 @@ async def reject_remediation(plan_id: str) -> RedirectResponse:
     plan.status = "rejected"
     save_remediation(plan)
     log.info("remediation plan rejected: %s", plan_id)
+    return RedirectResponse(url=f"/remediations/{plan_id}", status_code=303)
+
+
+@app.post("/remediations/{plan_id}/edit")
+async def edit_remediation(
+    plan_id: str,
+    action_summary: str = Form(""),
+    staging_namespace: str = Form(""),
+    target_workload: str = Form(""),
+    claim_yaml: str = Form(""),
+    rollback_yaml: str = Form(""),
+) -> RedirectResponse:
+    if "/" in plan_id or "\\" in plan_id or plan_id.startswith("."):
+        raise HTTPException(status_code=400, detail="Invalid plan id")
+
+    from ora.remediation import load_remediation, save_remediation
+    plan = load_remediation(plan_id)
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Remediation plan not found")
+
+    plan.action_summary = action_summary.strip()
+    plan.staging_namespace = staging_namespace.strip()
+    plan.target_workload = target_workload.strip()
+    plan.claim_yaml = claim_yaml.strip()
+    plan.rollback_yaml = rollback_yaml.strip()
+    if plan.status in ("rolled_back", "escalated", "failed"):
+        plan.status = "pending"
+    save_remediation(plan)
+    log.info("remediation plan edited: %s", plan_id)
     return RedirectResponse(url=f"/remediations/{plan_id}", status_code=303)
 
 
@@ -879,13 +973,6 @@ async def post_feedback(
 
 
 def _handle(payload: dict) -> None:
-    # Prune stale dedup cache entries (older than 2× the dedup window).
-    cutoff = datetime.now(timezone.utc)
-    max_age_seconds = settings.dedup_window_minutes * 60 * 2
-    stale = [fp for fp, ts in _dedup_cache.items() if (cutoff - ts).total_seconds() > max_age_seconds]
-    for fp in stale:
-        _dedup_cache.pop(fp, None)
-
     # One incident → one pipeline: serialize per namespace, drop concurrent duplicates.
     ns = _payload_namespace(payload)
     lock = _get_ns_lock(ns)
@@ -894,9 +981,10 @@ def _handle(payload: dict) -> None:
         return
 
     try:
-        report, meta = run_triage(payload)
+        report, meta = triage_with_routing(payload)
         report_path = save_report(payload, report, meta)
-        if settings.remediation_enabled:
+        # Shadow mode (Week-1 default): triage + notify only, never run the write path.
+        if settings.remediation_enabled and not settings.shadow_mode:
             try:
                 remediation_plan = run_remediation_planner(report, payload)
                 if remediation_plan:

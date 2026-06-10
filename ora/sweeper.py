@@ -96,7 +96,7 @@ def synthesize_alert_payload(health: NamespaceHealth) -> dict:
 
 async def sweep_once() -> None:
     from ora.config import settings
-    from ora.agent import run_triage, save_report
+    from ora.agent import triage_with_routing, save_report
 
     if not settings.watched_namespaces:
         return
@@ -110,7 +110,7 @@ async def sweep_once() -> None:
 
             log.info("sweep: degradation in %s — %s", ns, health.details)
             payload = synthesize_alert_payload(health)
-            report, meta = run_triage(payload)
+            report, meta = triage_with_routing(payload)
             save_report(payload, report, meta)
             log.info("sweep: triage complete for %s, cost=$%.4f", ns, meta.get("estimated_cost_usd", 0))
         except Exception:

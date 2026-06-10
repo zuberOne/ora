@@ -59,6 +59,18 @@ async def run_pipeline(plan) -> PipelineResult:
     def _duration():
         return asyncio.get_event_loop().time() - t0
 
+    # ── Shadow-mode hard stop (defense in depth) ───────────────────────────
+    # Week-1 prod posture is read-only. Even if a human clicks "approve" in the UI,
+    # the pipeline refuses to touch any cluster while shadow_mode is set.
+    if settings.shadow_mode:
+        log.warning("pipeline[%s]: blocked — ORA_SHADOW_MODE is on (read-only posture)", plan.id)
+        return PipelineResult(
+            plan_id=plan.id, action="blocked_shadow_mode", sandbox_namespace="",
+            verification_healthy=False,
+            decision_rationale="shadow_mode is enabled; no cluster writes performed",
+            duration_seconds=_duration(),
+        )
+
     def _update_plan(status: str, notes: str = ""):
         plan.status = status
         if notes:

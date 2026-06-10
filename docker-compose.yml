@@ -1,0 +1,36 @@
+services:
+  ora:
+    build: .
+    ports:
+      - "8023:8023"
+
+    # Load secrets and settings from a local .env file (gitignored).
+    # Minimum required: ORA_ANTHROPIC_API_KEY, ORA_KUBECTL_CONTEXT.
+    # See docs/DEPLOY.md for the full variable reference.
+    env_file:
+      - .env
+
+    environment:
+      # Point state files at the named volume so they survive container restarts.
+      ORA_STATE_DB_PATH: /data/reports/ora.db
+      ORA_REPORTS_DIR: /data/reports
+      ORA_GITOPS_ARTIFACTS_DIR: /data/gitops
+
+    volumes:
+      # kubeconfig — read-only; Ora runs outside the cluster on purpose.
+      - "${HOME}/.kube/config:/root/.kube/config:ro"
+      # Persistent state: SQLite incident index, triage reports, gitops artifacts.
+      - ora-data:/data
+
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8023/healthz')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+    restart: unless-stopped
+
+volumes:
+  ora-data:

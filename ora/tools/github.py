@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from ora.config import settings
+from ora.http_util import http_get
 from ora.tools.registry import TOOL_HANDLERS
 
 
@@ -26,19 +27,18 @@ def recent_commits(repo: str, since: str, branch: str = "main") -> str:
     url = f"https://api.github.com/repos/{settings.github_org}/{repo}/commits"
 
     try:
-        with httpx.Client(timeout=10) as c:
-            r = c.get(
-                url,
-                headers={
-                    "Authorization": f"token {settings.github_token}",
-                    "Accept": "application/vnd.github.v3+json",
-                },
-                params={"sha": branch, "since": since_iso, "per_page": 20},
-            )
-            if r.status_code == 404:
-                return f"repo '{settings.github_org}/{repo}' not found or token has no access"
-            r.raise_for_status()
-            commits = r.json()
+        r = http_get(
+            url,
+            headers={
+                "Authorization": f"token {settings.github_token}",
+                "Accept": "application/vnd.github.v3+json",
+            },
+            params={"sha": branch, "since": since_iso, "per_page": 20},
+        )
+        if r.status_code == 404:
+            return f"repo '{settings.github_org}/{repo}' not found or token has no access"
+        r.raise_for_status()
+        commits = r.json()
     except httpx.ConnectError:
         return "github.com unreachable"
     except httpx.HTTPStatusError as e:

@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from ora.config import settings
+from ora.http_util import http_get
 from ora.tools.registry import TOOL_HANDLERS
 
 
@@ -22,15 +23,15 @@ def recent_deploys(app: str, since: str = "24h") -> str:
     since_dt = _parse_since_dt(since)
 
     try:
-        with httpx.Client(timeout=10, verify=False) as c:
-            r = c.get(
-                f"{settings.argocd_url}/api/v1/applications/{app}",
-                headers={"Authorization": f"Bearer {settings.argocd_token}"},
-            )
-            if r.status_code == 404:
-                return f"ArgoCD app '{app}' not found"
-            r.raise_for_status()
-            app_data = r.json()
+        r = http_get(
+            f"{settings.argocd_url}/api/v1/applications/{app}",
+            headers={"Authorization": f"Bearer {settings.argocd_token}"},
+            verify=False,
+        )
+        if r.status_code == 404:
+            return f"ArgoCD app '{app}' not found"
+        r.raise_for_status()
+        app_data = r.json()
     except httpx.ConnectError:
         return f"ArgoCD unreachable at {settings.argocd_url}"
     except httpx.HTTPStatusError as e:
@@ -67,15 +68,15 @@ def get_app_source(app: str) -> str:
         return "argocd_token not configured — set ORA_ARGOCD_TOKEN"
 
     try:
-        with httpx.Client(timeout=10, verify=False) as c:
-            r = c.get(
-                f"{settings.argocd_url}/api/v1/applications/{app}",
-                headers={"Authorization": f"Bearer {settings.argocd_token}"},
-            )
-            if r.status_code == 404:
-                return f"ArgoCD app '{app}' not found"
-            r.raise_for_status()
-            app_data = r.json()
+        r = http_get(
+            f"{settings.argocd_url}/api/v1/applications/{app}",
+            headers={"Authorization": f"Bearer {settings.argocd_token}"},
+            verify=False,
+        )
+        if r.status_code == 404:
+            return f"ArgoCD app '{app}' not found"
+        r.raise_for_status()
+        app_data = r.json()
     except httpx.ConnectError:
         return f"ArgoCD unreachable at {settings.argocd_url}"
     except httpx.HTTPStatusError as e:

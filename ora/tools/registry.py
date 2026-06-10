@@ -308,6 +308,37 @@ TOOLS: list[dict] = [
         },
     },
     {
+        "name": "list_skills",
+        "description": (
+            "List all available Agent Skills (infra and CI/CD playbooks). "
+            "Call this early in an investigation to discover skills that may "
+            "contain step-by-step remediation guidance relevant to the alert."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+    {
+        "name": "read_skill",
+        "description": (
+            "Read the full playbook for a named Agent Skill. "
+            "Use list_skills first to discover available skill names, "
+            "then call this with the exact skill name to retrieve its instructions."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Skill name as returned by list_skills, e.g. 'postgres-failover'",
+                },
+            },
+            "required": ["name"],
+        },
+    },
+    {
         "name": "submit_report",
         "description": (
             "Submit the final triage report and end the investigation. "

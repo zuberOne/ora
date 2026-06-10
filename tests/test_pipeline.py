@@ -34,6 +34,35 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+@pytest.fixture(autouse=True)
+def _disable_shadow_mode():
+    """The pipeline write-path tests exercise cluster mutation, which by design is
+    blocked while shadow_mode is on (the Week-1 prod default). Disable it for these."""
+    from ora.config import settings
+    prev = settings.shadow_mode
+    settings.shadow_mode = False
+    yield
+    settings.shadow_mode = prev
+
+
+class TestShadowMode:
+    def test_shadow_mode_blocks_pipeline(self):
+        """With shadow_mode on, run_pipeline must refuse before any cluster work."""
+        from ora.config import settings
+        from ora.remediation_pipeline import run_pipeline
+        prev = settings.shadow_mode
+        settings.shadow_mode = True
+        try:
+            with patch("ora.remediation_pipeline.asyncio.to_thread") as to_thread, \
+                 patch("ora.remediation.save_remediation"):
+                result = _run(run_pipeline(_make_plan()))
+            assert result.action == "blocked_shadow_mode"
+            assert result.sandbox_namespace == ""
+            to_thread.assert_not_called()  # no sandbox / apply / anything
+        finally:
+            settings.shadow_mode = prev
+
+
 class TestPipelineResult:
     def test_fields(self):
         r = PipelineResult(

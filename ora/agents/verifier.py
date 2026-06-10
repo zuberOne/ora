@@ -173,7 +173,7 @@ def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: 
     for _ in range(3):  # max 3 iterations (2 tool calls + submit)
         mark_rolling_cache(messages)
         response = client.messages.create(
-            model="claude-haiku-4-5-20251001",
+            model=settings.verifier_model,
             max_tokens=1024,
             system=[{"type": "text", "text": _VERIFIER_SYSTEM, "cache_control": {"type": "ephemeral"}}],
             tools=_VERIFIER_TOOLS,
