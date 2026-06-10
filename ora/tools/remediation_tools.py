@@ -92,6 +92,34 @@ def create_sandbox(name: str, ttl_minutes: int = 30) -> str:
                 ],
             },
         },
+        {
+            # Grant the ora SA write access INSIDE this sandbox only: bind the
+            # ora-sandbox-writer ClusterRole (deploy/rbac/ora-remediator.yaml)
+            # into the new namespace. Dies with the namespace. Under a
+            # cluster-admin dev kubeconfig this is a harmless no-op grant; under
+            # the restricted ora SA it is what makes seed/apply possible at all.
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "RoleBinding",
+            "metadata": {
+                "name": "ora-sandbox-writer",
+                "namespace": ns_name,
+                "labels": {
+                    "ora.dev/managed-by": "ora",
+                },
+            },
+            "subjects": [
+                {
+                    "kind": "ServiceAccount",
+                    "name": "ora",
+                    "namespace": "ora-system",
+                }
+            ],
+            "roleRef": {
+                "kind": "ClusterRole",
+                "name": "ora-sandbox-writer",
+                "apiGroup": "rbac.authorization.k8s.io",
+            },
+        },
     ]
 
     try:

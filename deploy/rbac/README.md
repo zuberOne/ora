@@ -32,13 +32,21 @@ the Python config says.
   namespaces, resourcequotas, limitranges.  Delete on namespaces is intentional
   for sandbox GC; the GC code enforces the `ora.dev/sandbox=true` label check
   because RBAC cannot express label selectors.
-- `ClusterRoleBinding` for `ora-sandbox-manager` → `ora` SA.
-- `Role` **ora-remediator** (namespace-scoped, template namespace `ora-test`)
-  — get/list/watch/create/patch/update on deployments, deployments/scale,
-  replicasets, pods, configmaps, services.  **No delete on workloads.**
-- `RoleBinding` for `ora-remediator` → `ora` SA in the same namespace.
+- `ClusterRoleBinding` for `ora-sandbox-manager` → `ora` SA. Includes
+  create/get on RoleBindings plus `bind` scoped (by `resourceNames`) to exactly
+  the `ora-sandbox-writer` ClusterRole — the K8s anti-escalation mechanism that
+  lets Ora grant itself write access *only* via that one role.
+- `ClusterRole` **ora-sandbox-writer** — get/list/watch/create/patch/update on
+  deployments, deployments/scale, replicasets, pods, configmaps, services.
+  **No delete on workloads. Not bound cluster-wide.** `create_sandbox` creates
+  a RoleBinding to it inside each new `{plan}-sandbox` namespace, so the write
+  verbs exist only where a sandbox exists and are garbage-collected with the
+  namespace.
 
-Copy the Role + RoleBinding into each namespace in `ORA_REMEDIABLE_NAMESPACES`.
+Ora never writes to remediable/production namespaces directly — the promote
+path emits a GitOps PR artifact. `ORA_REMEDIABLE_NAMESPACES` gates which
+alerts may enter the sandbox flow (clean pre-flight errors); RBAC is the wall
+for every actual write.
 
 ## Applying on minikube
 
@@ -50,14 +58,10 @@ kubectl apply -f deploy/rbac/ora-readonly.yaml
 kubectl apply -f deploy/rbac/ora-remediator.yaml
 ```
 
-To add a new remediable namespace (e.g. `staging`), copy the Role+RoleBinding
-block from `ora-remediator.yaml`, change `namespace: ora-test` to
-`namespace: staging`, and apply it:
-
-```bash
-kubectl apply -n staging -f <copied-file>.yaml
-# OR edit the namespace field inline and apply the full file with -n staging
-```
+To add a new remediable namespace (e.g. `staging`), just add it to
+`ORA_REMEDIABLE_NAMESPACES` — no extra RBAC is needed: sandbox write access is
+granted per sandbox namespace automatically by `create_sandbox`, and Ora never
+writes to the remediable namespace itself (fixes ship as GitOps PR artifacts).
 
 ## Minting a kubeconfig for the `ora` SA (long-lived token)
 
@@ -135,9 +139,12 @@ kubectl auth can-i create namespace --as=system:serviceaccount:ora-system:ora
 kubectl auth can-i get secrets --as=system:serviceaccount:ora-system:ora
 # no
 
-# Namespace-scoped check — yes inside ora-test (after RoleBinding applied)
-kubectl auth can-i patch deployments -n ora-test --as=system:serviceaccount:ora-system:ora
-# yes
+# Sandbox-scoped check — "no" in arbitrary namespaces; "yes" only inside a
+# live sandbox namespace (create_sandbox binds ora-sandbox-writer there)
+kubectl auth can-i patch deployments -n some-app-ns --as=system:serviceaccount:ora-system:ora
+# no
+kubectl auth can-i patch deployments -n <plan>-sandbox --as=system:serviceaccount:ora-system:ora
+# yes (while the sandbox exists)
 
 # Namespace-scoped check — no inside kube-system (no RoleBinding there)
 kubectl auth can-i patch deployments -n kube-system --as=system:serviceaccount:ora-system:ora

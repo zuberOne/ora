@@ -49,6 +49,22 @@ rules:
       - limitranges
     verbs: ["create", "get", "list", "watch", "delete"]
 
+  # Per-sandbox write access: create_sandbox creates a RoleBinding to the
+  # ora-sandbox-writer ClusterRole inside each new sandbox namespace, so the
+  # write verbs exist ONLY where a sandbox exists and die with the namespace.
+  # K8s anti-escalation: creating a RoleBinding to permissions the SA does not
+  # itself hold requires the "bind" verb, granted here for exactly one
+  # ClusterRole by resourceName.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources:
+      - rolebindings
+    verbs: ["create", "get"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources:
+      - clusterroles
+    verbs: ["bind"]
+    resourceNames: ["ora-sandbox-writer"]
+
 ---
 # Bind ora-sandbox-manager to the ora ServiceAccount cluster-wide.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -68,54 +84,35 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 
 ---
-# Role: namespace-scoped remediation permissions.
+# ClusterRole: sandbox WRITE permissions — bound per sandbox namespace.
 #
-# TEMPLATE — copy this Role + its RoleBinding into every namespace listed in
-# ORA_REMEDIABLE_NAMESPACES (the Python env var). The Python allowlist provides
-# clean pre-flight errors ("namespace X not in allowlist"); RBAC is the actual
-# wall — if a RoleBinding does not exist in a namespace, Ora's API calls will
-# be rejected by the API server regardless of what the Python config says.
+# This ClusterRole is NOT bound cluster-wide. It only defines the verb set;
+# create_sandbox (ora/tools/remediation_tools.py) creates a RoleBinding to it
+# inside each freshly-created {plan}-sandbox namespace, alongside the
+# Namespace/ResourceQuota/LimitRange. The binding therefore:
+#   - exists ONLY in sandbox namespaces (never in user/prod namespaces),
+#   - is garbage-collected automatically when the sandbox namespace is deleted.
 #
-# The two controls must be kept in sync:
-#   - Add a namespace to ORA_REMEDIABLE_NAMESPACES   → also apply this
-#     Role+RoleBinding in that namespace.
-#   - Remove a namespace from ORA_REMEDIABLE_NAMESPACES → also delete the
-#     RoleBinding (and optionally the Role) from that namespace.
-#
-# Example namespaces to deploy into (replace / extend as needed):
-#   - ora-test          (shown below)
-#   - staging
-#   - production
-#
-# Namespaces deliberately NOT included:
-#   - kube-system, kube-public, kube-node-lease — never remediable.
-#   - ora-system — Ora does not remediate its own namespace.
+# Ora never writes workloads to remediable/prod namespaces directly — the
+# promote path produces a GitOps PR artifact, not a live apply. The Python
+# ORA_REMEDIABLE_NAMESPACES allowlist gates which alerts may *enter* the
+# sandbox flow at all (clean pre-flight errors); RBAC remains the wall for
+# every actual write.
 #
 # Verb design:
-#   - NO delete on any workload resource. Ora may scale-down or patch, but
-#     never hard-delete pods, deployments, etc. This limits blast radius.
-#   - configmaps: patch/update allowed so Ora can update feature-flag CMs.
-#   - services: get/list/watch only (no mutation — routing changes are
-#     out of scope for automated remediation).
-#
-# To deploy into namespace "ora-test":
-#   kubectl apply -n ora-test -f deploy/rbac/ora-remediator.yaml
-#   (kubectl applies namespace-scoped objects to the -n flag; cluster-scoped
-#    objects above are unaffected by -n)
-#
-# Or copy-paste the Role+RoleBinding block below, change the namespace field,
-# and apply with: kubectl apply -f <copied-file>.yaml
+#   - NO delete on any workload resource. seed_sandbox/apply_to_sandbox use
+#     server-side apply (create + patch); nothing needs delete.
+#   - services included with write verbs because seeded workloads may carry
+#     a Service; confined to the sandbox namespace by the binding.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
+kind: ClusterRole
 metadata:
-  # TODO: change this namespace for each remediable namespace you deploy into.
-  namespace: ora-test
-  name: ora-remediator
+  name: ora-sandbox-writer
   labels:
     app.kubernetes.io/managed-by: ora
     ora.dev/component: rbac
 rules:
-  # Deployments and their scale subresource
+  # Deployments (seed + fix apply) and their scale subresource
   - apiGroups: ["apps"]
     resources:
       - deployments
@@ -123,40 +120,20 @@ rules:
       - replicasets
     verbs: ["get", "list", "watch", "create", "patch", "update"]
 
-  # Pods — read + create (for diagnostic pods); no delete
+  # Pods — read for verification; create for diagnostic pods; no delete
   - apiGroups: [""]
     resources:
       - pods
     verbs: ["get", "list", "watch", "create", "patch", "update"]
 
-  # ConfigMaps — Ora may update feature-flag or config CMs
+  # ConfigMaps / Secrets-shaped fixes: configmaps only — secrets stay excluded
   - apiGroups: [""]
     resources:
       - configmaps
     verbs: ["get", "list", "watch", "create", "patch", "update"]
 
-  # Services — read only; routing changes are out of scope
+  # Services — seeded workloads may include one; sandbox-scoped via binding
   - apiGroups: [""]
     resources:
       - services
-    verbs: ["get", "list", "watch"]
-
----
-# RoleBinding for the ora-remediator Role in the same namespace.
-# TODO: keep namespace in sync with the Role above.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  namespace: ora-test
-  name: ora-remediator
-  labels:
-    app.kubernetes.io/managed-by: ora
-    ora.dev/component: rbac
-subjects:
-  - kind: ServiceAccount
-    name: ora
-    namespace: ora-system
-roleRef:
-  kind: Role
-  name: ora-remediator
-  apiGroup: rbac.authorization.k8s.io
+    verbs: ["get", "list", "watch", "create", "patch", "update"]

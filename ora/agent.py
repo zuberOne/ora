@@ -106,10 +106,14 @@ def _get_client() -> anthropic.Anthropic:
     return _client
 
 
+# Sonnet 4.6 per-million rates — Sonnet dominates the hot path (triage/planner/
+# decision). Approximation: under-counts Opus escalations ($5/$25), over-counts
+# the Haiku stages ($1/$5); usage dicts are aggregated across stages so a flat
+# rate is the honest option short of per-stage accounting.
 _COST_PER_M = {
-    "input": 15.0,
-    "output": 75.0,
-    "cache_read": 1.50,
+    "input": 3.0,
+    "output": 15.0,
+    "cache_read": 0.30,
     "cache_write": 3.75,
 }
 
@@ -160,7 +164,10 @@ def run_triage(alert_payload: dict, model: str | None = None) -> tuple[dict, dic
     messages: list[dict] = [
         {
             "role": "user",
-            "content": (
+            # Scrub: Alertmanager annotations are operator-controlled free text
+            # and can embed connection strings or tokens (same gate the
+            # classifier applies).
+            "content": scrub(
                 "Investigate this alert. The full Alertmanager payload:\n\n"
                 f"```json\n{json.dumps(alert_payload, indent=2)}\n```\n\n"
                 "Begin investigation."

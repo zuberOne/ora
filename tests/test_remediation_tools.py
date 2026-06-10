@@ -51,8 +51,9 @@ class TestCreateSandbox:
         assert "kubectl apply error" in result
         assert "connection refused" in result
 
-    def test_yaml_has_three_docs_with_labels_and_expiry(self):
-        """create_sandbox writes a three-doc YAML: Namespace + ResourceQuota + LimitRange."""
+    def test_yaml_has_four_docs_with_labels_and_expiry(self):
+        """create_sandbox writes a four-doc YAML: Namespace + ResourceQuota +
+        LimitRange + the per-sandbox ora-sandbox-writer RoleBinding."""
         from ora.tools.remediation_tools import create_sandbox
 
         written_yaml: dict = {}
@@ -73,7 +74,7 @@ class TestCreateSandbox:
         assert "content" in written_yaml
 
         docs = list(yaml.safe_load_all(written_yaml["content"]))
-        assert len(docs) == 3, f"expected 3 docs, got {len(docs)}"
+        assert len(docs) == 4, f"expected 4 docs, got {len(docs)}"
 
         # --- Namespace doc ---
         ns_doc = docs[0]
@@ -109,6 +110,17 @@ class TestCreateSandbox:
         container_limit = lr_doc["spec"]["limits"][0]
         assert container_limit["default"]["cpu"] == "500m"
         assert container_limit["defaultRequest"]["memory"] == "128Mi"
+
+        # --- RoleBinding doc: per-sandbox write grant for the ora SA ---
+        rb_doc = docs[3]
+        assert rb_doc["kind"] == "RoleBinding"
+        assert rb_doc["metadata"]["name"] == "ora-sandbox-writer"
+        assert rb_doc["metadata"]["namespace"] == "test-sandbox"
+        assert rb_doc["roleRef"]["kind"] == "ClusterRole"
+        assert rb_doc["roleRef"]["name"] == "ora-sandbox-writer"
+        assert rb_doc["subjects"][0] == {
+            "kind": "ServiceAccount", "name": "ora", "namespace": "ora-system",
+        }
 
     def test_verify_returns_error_when_namespace_absent(self):
         """create_sandbox returns error if verify kubectl finds nothing after apply."""

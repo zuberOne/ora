@@ -12,13 +12,15 @@ def test_compute_cost_all_zeros():
 
 
 def test_compute_cost_input_only():
+    from ora.agent import _COST_PER_M
     u = {"input_tokens": 1_000_000, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
-    assert _compute_cost(u) == 15.0
+    assert _compute_cost(u) == round(_COST_PER_M["input"], 4)
 
 
 def test_compute_cost_output_only():
+    from ora.agent import _COST_PER_M
     u = {"input_tokens": 0, "output_tokens": 1_000_000, "cache_read_tokens": 0, "cache_write_tokens": 0}
-    assert _compute_cost(u) == 75.0
+    assert _compute_cost(u) == round(_COST_PER_M["output"], 4)
 
 
 def test_compute_cost_mixed():
@@ -28,8 +30,10 @@ def test_compute_cost_mixed():
         "cache_read_tokens": 500,
         "cache_write_tokens": 200,
     }
+    from ora.agent import _COST_PER_M
     expected = round(
-        (1000 * 15.0 + 100 * 75.0 + 500 * 1.50 + 200 * 3.75) / 1_000_000, 4
+        (1000 * _COST_PER_M["input"] + 100 * _COST_PER_M["output"]
+         + 500 * _COST_PER_M["cache_read"] + 200 * _COST_PER_M["cache_write"]) / 1_000_000, 4
     )
     assert _compute_cost(u) == expected
 

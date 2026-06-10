@@ -15,8 +15,9 @@ from ora.tools.registry import TOOL_HANDLERS
 
 log = logging.getLogger(__name__)
 
-# Per-million token prices (Opus 4.8 / Sonnet 4.6 / Haiku 4.5 — blended approximation)
-_COST_PER_M = {"input": 15.0, "output": 75.0, "cache_read": 1.50, "cache_write": 3.75}
+# Sonnet 4.6 per-million rates (planner runs on Sonnet; see agent.py note on
+# why a flat approximation is used).
+_COST_PER_M = {"input": 3.0, "output": 15.0, "cache_read": 0.30, "cache_write": 3.75}
 
 def _compute_cost(u: dict) -> float:
     return round((
@@ -221,7 +222,9 @@ def run_remediation_planner(report: dict, alert_payload: dict) -> RemediationPla
     messages: list[dict] = [
         {
             "role": "user",
-            "content": (
+            # Scrub: the alert payload is operator-controlled free text and the
+            # report can embed tool evidence — both pass the secret gate here.
+            "content": scrub(
                 "Triage report (high confidence):\n\n"
                 f"```json\n{json.dumps(report, indent=2)}\n```\n\n"
                 "Alert payload:\n\n"

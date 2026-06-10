@@ -1,6 +1,7 @@
 import json
 import logging
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,6 +25,11 @@ from ora import store
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not settings.api_token:
+        log.warning(
+            "ORA_API_TOKEN is EMPTY — all routes (webhook, approve/run, reports) "
+            "are UNAUTHENTICATED. Never expose this port without a token."
+        )
     store.init_db()
     start_sweeper(app)
     # Ora's external-vantage payoff: detect when the k8s API itself is unreachable.
@@ -684,14 +690,21 @@ async def run_remediation(plan_id: str, loop: int = 0) -> RedirectResponse:
     from ora.remediation_pipeline import run_pipeline
 
     def _run_loop(p):
+        # Terminal actions: success (pr_opened/promoted), hard failure, and every
+        # gate block — re-running a blocked pipeline can never make progress.
+        _STOP = {
+            "promoted", "pr_opened", "failed",
+            "blocked_shadow_mode", "blocked_disabled", "blocked_unapproved",
+        }
         while True:
             result = asyncio.run(run_pipeline(p))
-            if result.action in ("promoted", "failed") or not loop:
+            if result.action in _STOP or not loop:
                 break
             # reload plan in case notes/status were updated
             p = load_remediation(plan_id)
             if p is None or p.status == "rejected":
                 break
+            time.sleep(30)  # back off between retries (escalated/rolled_back)
 
     threading.Thread(target=_run_loop, args=(plan,), daemon=True).start()
     log.info("remediation pipeline started (loop=%s): %s", bool(loop), plan_id)
