@@ -201,29 +201,11 @@ TOOLS: list[dict] = [
         },
     },
     {
-        "name": "list_xrds",
-        "description": "List all Crossplane CompositeResourceDefinitions in the cluster. Use to understand what infrastructure types are available for remediation.",
-        "input_schema": {"type": "object", "properties": {}, "required": []},
-    },
-    {
-        "name": "get_claim",
-        "description": "Read a Crossplane CompositeResourceClaim spec and status.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "kind": {"type": "string", "description": "Claim kind, e.g. XPostgreSQLInstance"},
-                "namespace": {"type": "string"},
-                "name": {"type": "string"},
-            },
-            "required": ["kind", "namespace", "name"],
-        },
-    },
-    {
         "name": "create_sandbox",
         "description": (
-            "Apply a SandboxEnvironment claim to the cluster and wait for the "
-            "sandbox namespace to be created. Returns the sandbox namespace name "
-            "on success."
+            "Create a TTL'd sandbox namespace (native Namespace + ResourceQuota "
+            "+ LimitRange, labeled ora.dev/sandbox=true). Returns the sandbox "
+            "namespace name on success."
         ),
         "input_schema": {
             "type": "object",
@@ -243,7 +225,10 @@ TOOLS: list[dict] = [
     },
     {
         "name": "destroy_sandbox",
-        "description": "Delete a SandboxEnvironment claim from the cluster.",
+        "description": (
+            "Delete a sandbox namespace. Refuses unless the namespace carries "
+            "the ora.dev/sandbox=true label."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {

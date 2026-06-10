@@ -1,0 +1,108 @@
+# =============================================================================
+# Ora — Week-1 Shadow Posture: Read-Only RBAC
+# =============================================================================
+# Applies the minimum permissions Ora needs to observe the cluster without any
+# ability to mutate state. This is the Week-1 shadow posture; secrets are
+# intentionally excluded so Ora can never exfiltrate credentials.
+#
+# Apply:
+#   kubectl apply -f deploy/rbac/ora-readonly.yaml
+# =============================================================================
+
+---
+# Namespace that owns all Ora infrastructure objects (SA, leases, etc.)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ora-system
+  labels:
+    app.kubernetes.io/managed-by: ora
+    ora.dev/component: infrastructure
+
+---
+# ServiceAccount used by the Ora container. The kubeconfig minted from this SA
+# is what the external Docker container presents to the API server.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ora
+  namespace: ora-system
+  labels:
+    app.kubernetes.io/managed-by: ora
+    ora.dev/component: infrastructure
+
+---
+# ClusterRole: read-only surface across all observed resource types.
+#
+# Design notes:
+#   - Verbs are strictly get/list/watch — no create, update, patch, delete.
+#   - "secrets" is deliberately absent from every rule. RBAC denies by default,
+#     so omitting it is sufficient; no explicit deny is needed (or possible).
+#   - Nodes are included read-only for capacity and condition awareness.
+#   - resourcequotas and limitranges let Ora report quota headroom without
+#     being able to modify them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ora-readonly
+  labels:
+    app.kubernetes.io/managed-by: ora
+    ora.dev/component: rbac
+rules:
+  # Core workload primitives
+  - apiGroups: [""]
+    resources:
+      - pods
+      - pods/log
+      - events
+      - namespaces
+      - nodes
+      - services
+      - endpoints
+      - configmaps
+      - persistentvolumeclaims
+      - persistentvolumes
+      - resourcequotas
+      - limitranges
+    verbs: ["get", "list", "watch"]
+
+  # Apps workloads
+  - apiGroups: ["apps"]
+    resources:
+      - deployments
+      - replicasets
+      - statefulsets
+      - daemonsets
+    verbs: ["get", "list", "watch"]
+
+  # Batch workloads
+  - apiGroups: ["batch"]
+    resources:
+      - jobs
+      - cronjobs
+    verbs: ["get", "list", "watch"]
+
+  # Networking
+  - apiGroups: ["networking.k8s.io"]
+    resources:
+      - ingresses
+      - networkpolicies
+    verbs: ["get", "list", "watch"]
+
+---
+# Bind ora-readonly to the ora ServiceAccount cluster-wide.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ora-readonly
+  labels:
+    app.kubernetes.io/managed-by: ora
+    ora.dev/component: rbac
+subjects:
+  - kind: ServiceAccount
+    name: ora
+    namespace: ora-system
+roleRef:
+  kind: ClusterRole
+  name: ora-readonly
+  apiGroup: rbac.authorization.k8s.io

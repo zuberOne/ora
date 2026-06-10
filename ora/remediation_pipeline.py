@@ -49,12 +49,21 @@ async def run_pipeline(plan) -> PipelineResult:
     from ora.agents.decision import decide
     from ora.remediation import _compute_cost
     from ora.remediation import save_remediation
-    from ora.slack import post_to_slack
+    from ora.slack import post_pipeline_update
     import ora.gitops as _gitops
     from ora.config import settings
 
     t0 = asyncio.get_event_loop().time()
     sandbox_ns = ""
+    report_id = getattr(plan, "report_id", None) or None
+
+    def _notify(stage: str, detail: str = ""):
+        # Slack milestones never break the pipeline (post_pipeline_update
+        # already swallows transport errors; this guards import-time surprises).
+        try:
+            post_pipeline_update(plan.id, stage, detail=detail, report_id=report_id)
+        except Exception:
+            log.exception("pipeline[%s]: slack milestone %s failed", plan.id, stage)
 
     def _duration():
         return asyncio.get_event_loop().time() - t0
@@ -64,6 +73,7 @@ async def run_pipeline(plan) -> PipelineResult:
     # the pipeline refuses to touch any cluster while shadow_mode is set.
     if settings.shadow_mode:
         log.warning("pipeline[%s]: blocked — ORA_SHADOW_MODE is on (read-only posture)", plan.id)
+        _notify("blocked_shadow_mode")
         return PipelineResult(
             plan_id=plan.id, action="blocked_shadow_mode", sandbox_namespace="",
             verification_healthy=False,
@@ -90,6 +100,7 @@ async def run_pipeline(plan) -> PipelineResult:
             "escalated",
             f"namespace '{prod_ns}' is not in the remediable_namespaces allowlist; no sandbox created",
         )
+        _notify("escalated", f"namespace '{prod_ns}' not in remediable_namespaces allowlist")
         return PipelineResult(
             plan_id=plan.id, action="escalated", sandbox_namespace="",
             verification_healthy=False,
@@ -108,6 +119,7 @@ async def run_pipeline(plan) -> PipelineResult:
             raise RuntimeError(f"sandbox creation failed: {sandbox_result}")
         sandbox_ns = sandbox_result
         log.info("pipeline[%s]: sandbox ready at %s", plan.id, sandbox_ns)
+        _notify("sandbox_ready", sandbox_ns)
 
         # ── 1b. Seed the failing workload into the sandbox ─────────────────
         # Without the real workload present, applying only the fix (e.g. a
@@ -153,6 +165,7 @@ async def run_pipeline(plan) -> PipelineResult:
             apply_to_sandbox, plan.claim_yaml, sandbox_ns, False
         )
         log.info("pipeline[%s]: apply result: %s", plan.id, apply_result[:100])
+        _notify("applied", apply_result[:200])
 
         # ── 4. Wait for ready ──────────────────────────────────────────────
         log.info("pipeline[%s]: waiting for ready", plan.id)
@@ -174,6 +187,10 @@ async def run_pipeline(plan) -> PipelineResult:
             "pipeline[%s]: verification healthy=%s confidence=%.2f reason=%s",
             plan.id, verification.healthy, verification.confidence, verification.reason
         )
+        _notify(
+            "verified" if verification.healthy else "verification_failed",
+            verification.reason,
+        )
 
         # ── 6. Decision ───────────────────────────────────────────────────
         log.info("pipeline[%s]: running decision agent (Sonnet)", plan.id)
@@ -188,6 +205,7 @@ async def run_pipeline(plan) -> PipelineResult:
             "pipeline[%s]: decision=%s confidence=%.2f rationale=%s cost=$%.4f",
             plan.id, decision.action, decision.confidence, decision.rationale, total_usd
         )
+        _notify("decision", f"{decision.action}: {decision.rationale}")
 
         # ── 7. Act on decision ────────────────────────────────────────────
         if decision.action == "promote":
@@ -215,6 +233,7 @@ async def run_pipeline(plan) -> PipelineResult:
             plan.audit["pr_url"] = pr_path
             log.info("pipeline[%s]: PR artifact written to %s", plan.id, pr_path)
             _update_plan("pr_opened", decision.rationale)
+            _notify("artifact_ready", pr_path)
             _cleanup_sandbox(destroy_sandbox, plan.id[:12])
             return PipelineResult(
                 plan_id=plan.id, action="pr_opened", sandbox_namespace=sandbox_ns,
@@ -235,6 +254,7 @@ async def run_pipeline(plan) -> PipelineResult:
         else:  # escalate — keep sandbox alive for human inspection
             log.info("pipeline[%s]: escalating, sandbox kept alive at %s", plan.id, sandbox_ns)
             _update_plan("escalated", f"sandbox kept alive for inspection: {sandbox_ns}\n{decision.rationale}")
+            _notify("escalated", f"sandbox kept alive: {sandbox_ns} — {decision.rationale}")
             return PipelineResult(
                 plan_id=plan.id, action="escalated", sandbox_namespace=sandbox_ns,
                 verification_healthy=verification.healthy,

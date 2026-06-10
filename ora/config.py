@@ -84,6 +84,9 @@ class Settings(BaseSettings):
     gitops_artifacts_dir: str = str(Path(__file__).parent.parent / "reports" / "gitops")
     # Allowlist of namespaces a remediation may touch. Empty = nothing remediable.
     remediable_namespaces: list = []
+    # How often Ora reaps expired ora.dev/sandbox=true namespaces (only runs
+    # when remediation_enabled and not shadow_mode).
+    sandbox_gc_interval_minutes: int = 10
 
     class Config:
         env_prefix = "ORA_"

@@ -6,7 +6,7 @@
 Autonomous on-call agent. It receives Alertmanager webhooks, investigates the
 alert with Claude using read-only tools, and produces a structured triage
 report. With remediation enabled, it can also draft a fix, **prove it in a
-Crossplane-provisioned sandbox**, and open a **GitOps pull-request artifact**
+disposable TTL'd sandbox namespace**, and open a **GitOps pull-request artifact**
 for a human to merge.
 
 Built to automate the first five minutes of on-call — confirm the alert is
@@ -41,9 +41,11 @@ Alertmanager ─▶ POST /webhook ─▶ triage agent loop ─▶ submit_report 
 
 1. A planner drafts a **minimal** fix (e.g. restore a missing ConfigMap) as a
    `RemediationPlan`, surfaced in the `/remediations` UI for **human approval**.
-2. On approval, Ora provisions an isolated sandbox namespace via a **Crossplane**
-   `XSandboxEnvironment`, seeds the failing workload, and **asserts it is
-   actually broken first** — the *red* gate, so a no-op fix can't pass.
+2. On approval, Ora provisions an isolated sandbox namespace directly (native
+   `Namespace` + `ResourceQuota` + `LimitRange`, labeled `ora.dev/sandbox=true`
+   with a TTL annotation — Ora's own GC reaps expired ones), seeds the failing
+   workload, and **asserts it is actually broken first** — the *red* gate, so a
+   no-op fix can't pass.
 3. It applies the fix; a **Haiku verifier** confirms the sandbox is healthy (the
    *green* gate); a **Sonnet decision agent** (forced tool-use) returns
    `promote` / `rollback` / `escalate`.
@@ -71,8 +73,9 @@ anything outside it is refused before a sandbox is even created.
 - **Prometheus** — PromQL for alert confirmation
 - **Loki** — LogQL for log correlation
 - **ArgoCD** — app-of-apps GitOps; deploy history via the ArgoCD API
-- **Crossplane** — an `XSandboxEnvironment` XRD + Composition provisions disposable,
-  RBAC-scoped sandbox namespaces for fix verification
+- **Sandboxes** — disposable, quota-capped, TTL'd namespaces Ora provisions
+  natively for fix verification (no in-cluster controller dependency); RBAC
+  manifests in `deploy/rbac/` are the hard permission wall
 - **Runbooks** — markdown in `runbooks/`, surfaced by the `read_runbook` tool
 
 ---
@@ -103,10 +106,10 @@ ora/
     runbook.py            # read_runbook
     repo.py               # read_repo_file
     validator.py          # SSV: validator performance / cluster status / operator health
-    remediation_tools.py  # Crossplane sandbox lifecycle + apply
+    remediation_tools.py  # native sandbox lifecycle (ns+quota+limits) + apply
 demo_deploy/
-  argocd-apps/            # root apps: monitoring, ora-demo, crossplane, crossplane-providers
-  crossplane/             # XSandboxEnvironment XRD + Composition
+  argocd-apps/            # root apps: monitoring, ora-demo
+  crossplane/             # LEGACY: old XRD-based sandbox (replaced by native namespaces)
   monitoring-apps/        # kube-prometheus-stack, loki-stack (Helm via ArgoCD)
   scenarios/
     apps/                 # one child ArgoCD Application per scenario
@@ -148,13 +151,11 @@ reports/                  # generated JSON reports + GitOps artifacts (gitignore
 | `get_ssv_cluster_status` | SSV operator-cluster status |
 | `check_operator_health` | Operator liveness/health check |
 
-**Remediation (Crossplane sandbox)**
+**Remediation (native sandbox)**
 
 | Tool | What it does |
 |---|---|
-| `list_xrds` | List Crossplane composite resource definitions |
-| `get_claim` | Read a composite resource / claim |
-| `create_sandbox` | Provision an `XSandboxEnvironment` namespace |
+| `create_sandbox` | Provision a TTL'd, quota-capped sandbox namespace |
 | `destroy_sandbox` | Tear a sandbox down |
 | `apply_to_sandbox` | Apply manifests to a sandbox (dry-run or real) |
 | `wait_for_ready` | Block until a workload is Ready (or timeout) |
@@ -207,7 +208,7 @@ alerts fire deterministically and Ora keeps investigating.
 ```bash
 minikube start --cpus 4 --memory 8192 --driver docker
 git clone https://github.com/zuberOne/ora.git && cd ora
-./setup.sh          # installs ArgoCD, monitoring stack, Crossplane, demo scenarios
+./setup.sh          # installs ArgoCD, monitoring stack, Ora RBAC, demo scenarios
 echo "ORA_ANTHROPIC_API_KEY=sk-ant-..." >> .env
 source .venv/bin/activate && python -m ora.server
 ```

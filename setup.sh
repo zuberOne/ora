@@ -119,37 +119,14 @@ kubectl apply -f demo_deploy/kubernetes/loki-nodeport.yaml
 # scenarios". All at once: kubectl apply -f demo_deploy/argocd-apps/ora-demo.yaml
 info "Demo scenarios — deploy them yourself (see INSTALL.md)"
 
-# ── 6b. Crossplane + sandbox XRD (only needed for the remediation demo) ───────
-# The ArgoCD apps manage Crossplane declaratively, but we also apply the function
-# and provider directly so they are healthy before the XRD/Composition are installed.
-# Ordering matters: function + provider must be Healthy before ProviderConfig/XRD/Composition.
-info "Installing Crossplane function + provider (optional — for remediation demo)"
-kubectl apply -f demo_deploy/argocd-apps/crossplane.yaml           || warn "crossplane ArgoCD app apply failed"
-info "Waiting for Crossplane CRDs (up to 5 min)"
-_crossplane_ready=false
-for _ in $(seq 1 30); do
-  kubectl get crd compositeresourcedefinitions.apiextensions.crossplane.io &>/dev/null && { _crossplane_ready=true; break; }
-  echo -n "."; sleep 10
-done
-if [[ "$_crossplane_ready" == "true" ]]; then
-  echo " ✓"
-  info "Installing function-patch-and-transform and provider-kubernetes"
-  kubectl apply -f demo_deploy/crossplane/function-patch-and-transform.yaml || warn "function apply failed"
-  kubectl apply -f demo_deploy/crossplane/provider-kubernetes.yaml          || warn "provider apply failed"
-  info "Waiting for function + provider to become healthy (up to 3 min)"
-  kubectl wait --for=condition=Healthy function/function-patch-and-transform --timeout=180s 2>/dev/null \
-    || warn "function-patch-and-transform not healthy — sandbox may fail"
-  kubectl wait --for=condition=Healthy provider/provider-kubernetes --timeout=180s 2>/dev/null \
-    || warn "provider-kubernetes not healthy — sandbox may fail"
-  info "Applying ProviderConfig, XRD, and Composition"
-  kubectl apply -f demo_deploy/crossplane/providerconfig-kubernetes.yaml    || warn "ProviderConfig apply failed"
-  kubectl apply -f demo_deploy/crossplane/xrd-sandbox.yaml                  || warn "XRD apply failed"
-  kubectl apply -f demo_deploy/crossplane/composition-sandbox.yaml          || warn "Composition apply failed"
-  kubectl apply -f demo_deploy/argocd-apps/crossplane-providers.yaml        || warn "crossplane-providers ArgoCD app apply failed"
-  ok "Crossplane sandbox XRD installed"
-else
-  warn "Crossplane not ready — skipping (apply demo_deploy/crossplane/ manually later; see INSTALL.md §4b)"
-fi
+# ── 6b. Ora RBAC + native sandboxes (no Crossplane) ──────────────────────────
+# Sandboxes are now native objects Ora applies directly: Namespace +
+# ResourceQuota + LimitRange labeled ora.dev/sandbox=true with a TTL
+# annotation; Ora's own GC reaps expired ones. The cluster-side permissions
+# live in deploy/rbac/ (see deploy/rbac/README.md).
+info "Applying Ora RBAC (read-only posture + sandbox manager)"
+kubectl apply -f deploy/rbac/ora-readonly.yaml   || warn "ora-readonly RBAC apply failed"
+kubectl apply -f deploy/rbac/ora-remediator.yaml || warn "ora-remediator RBAC apply failed"
 
 # ── 7. Apply RBAC for Ora ─────────────────────────────────────────────────────
 if [[ -f demo_deploy/kubernetes/rbac.yaml ]]; then

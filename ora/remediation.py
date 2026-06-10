@@ -26,14 +26,14 @@ def _compute_cost(u: dict) -> float:
     ) / 1_000_000, 6)
 
 _REMEDIATION_SYSTEM_PROMPT = """\
-You are Ora's remediation planner for Crossplane-managed infrastructure. A triage
+You are Ora's remediation planner for Kubernetes infrastructure. A triage
 report has already confirmed a high-confidence root cause. Your job: propose the
-minimal Crossplane claim change that fixes it.
+minimal Kubernetes manifest change that fixes it.
 
 RULES
-1. READ-ONLY investigation. Use list_xrds and get_claim to understand the current
-   state. Use get_app_source + read_repo_file to inspect IaC. Maximum 6 tool calls
-   total — you MUST call submit_remediation_plan before running out.
+1. READ-ONLY investigation. Use kubectl_get and kubectl_describe to understand the
+   current state. Use get_app_source + read_repo_file to inspect IaC. Maximum 6 tool
+   calls total — you MUST call submit_remediation_plan before running out.
 2. Propose a single, minimal claim YAML patch — only fields that must change.
 3. Include rollback YAML (the original values to revert if needed).
 4. Set staging_namespace to the EXACT namespace from the alert payload (e.g. "ora-test").
@@ -60,21 +60,29 @@ RULES
 
 _PLANNER_TOOLS = [
     {
-        "name": "list_xrds",
-        "description": "List all Crossplane CompositeResourceDefinitions in the cluster.",
-        "input_schema": {"type": "object", "properties": {}, "required": []},
-    },
-    {
-        "name": "get_claim",
-        "description": "Read a Crossplane CompositeResourceClaim spec and status.",
+        "name": "kubectl_get",
+        "description": "Get Kubernetes resources as JSON (read-only).",
         "input_schema": {
             "type": "object",
             "properties": {
-                "kind": {"type": "string"},
+                "resource": {"type": "string", "description": "Resource type, e.g. deployment, configmap, pod"},
+                "namespace": {"type": "string"},
+                "name": {"type": "string", "description": "Optional specific name"},
+            },
+            "required": ["resource", "namespace"],
+        },
+    },
+    {
+        "name": "kubectl_describe",
+        "description": "Describe a Kubernetes resource (read-only).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "resource": {"type": "string"},
                 "namespace": {"type": "string"},
                 "name": {"type": "string"},
             },
-            "required": ["kind", "namespace", "name"],
+            "required": ["resource", "namespace", "name"],
         },
     },
     {

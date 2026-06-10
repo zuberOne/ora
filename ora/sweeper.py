@@ -120,8 +120,14 @@ async def sweep_once() -> None:
 def start_sweeper(app) -> None:
     from ora.config import settings
 
-    if not settings.watched_namespaces:
+    want_sweep = bool(settings.watched_namespaces)
+    # Sandbox GC only makes sense when Ora may write: in shadow mode the RBAC
+    # posture is read-only and there are no sandboxes to reap.
+    want_gc = settings.remediation_enabled and not settings.shadow_mode
+
+    if not want_sweep:
         log.info("sweeper: ORA_WATCHED_NAMESPACES is empty — sweeper disabled")
+    if not (want_sweep or want_gc):
         return
 
     try:
@@ -131,16 +137,28 @@ def start_sweeper(app) -> None:
         return
 
     scheduler = AsyncIOScheduler()
-    scheduler.add_job(
-        sweep_once,
-        "interval",
-        minutes=settings.sweep_interval_minutes,
-        id="ora-sweeper",
-        replace_existing=True,
-    )
+    if want_sweep:
+        scheduler.add_job(
+            sweep_once,
+            "interval",
+            minutes=settings.sweep_interval_minutes,
+            id="ora-sweeper",
+            replace_existing=True,
+        )
+        log.info(
+            "sweeper: watching %s every %dm",
+            settings.watched_namespaces,
+            settings.sweep_interval_minutes,
+        )
+    if want_gc:
+        from ora.sandbox_gc import gc_expired_sandboxes
+        # Sync function: AsyncIOScheduler runs it in its thread-pool executor.
+        scheduler.add_job(
+            gc_expired_sandboxes,
+            "interval",
+            minutes=settings.sandbox_gc_interval_minutes,
+            id="ora-sandbox-gc",
+            replace_existing=True,
+        )
+        log.info("sweeper: sandbox GC every %dm", settings.sandbox_gc_interval_minutes)
     scheduler.start()
-    log.info(
-        "sweeper: started, watching %s every %dm",
-        settings.watched_namespaces,
-        settings.sweep_interval_minutes,
-    )

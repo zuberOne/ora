@@ -110,7 +110,7 @@ def test_all_tool_handlers_registered():
     expected = {
         "query_prometheus", "query_loki", "kubectl_get", "kubectl_describe",
         "kubectl_logs", "recent_commits", "recent_deploys", "read_runbook",
-        "read_repo_file", "list_xrds", "get_claim",
+        "read_repo_file",
         "check_operator_health", "get_ssv_cluster_status", "get_validator_performance",
     }
     for name in expected:

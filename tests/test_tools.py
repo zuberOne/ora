@@ -34,9 +34,6 @@ EXPECTED_HANDLERS = [
     "get_validator_performance",
     "get_ssv_cluster_status",
     "check_operator_health",
-    # remediation_tools.py (Phase 1)
-    "list_xrds",
-    "get_claim",
     # remediation_tools.py (Phase 2B)
     "create_sandbox",
     "destroy_sandbox",
