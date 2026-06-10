@@ -9,6 +9,7 @@ import anthropic
 
 from ora.config import settings
 from ora.caching import mark_rolling_cache
+from ora.redaction import scrub
 import ora.tools  # noqa: F401 — side-effect: populates TOOL_HANDLERS
 from ora.tools.registry import TOOL_HANDLERS
 
@@ -303,7 +304,8 @@ def run_remediation_planner(report: dict, alert_payload: dict) -> RemediationPla
                     tool_results.append({
                         "type": "tool_result",
                         "tool_use_id": block.id,
-                        "content": f"tool error: {type(e).__name__}: {e}",
+                        # Scrub: exception text can echo a URL with embedded creds.
+                        "content": scrub(f"tool error: {type(e).__name__}: {e}"),
                         "is_error": True,
                     })
                     continue
@@ -311,7 +313,9 @@ def run_remediation_planner(report: dict, alert_payload: dict) -> RemediationPla
                 tool_results.append({
                     "type": "tool_result",
                     "tool_use_id": block.id,
-                    "content": result if isinstance(result, str) else json.dumps(result),
+                    # Egress chokepoint: planner tool results (kubectl dumps, repo
+                    # files) must pass the secret scrub before reaching the API.
+                    "content": scrub(result if isinstance(result, str) else json.dumps(result)),
                 })
 
             if plan_input is not None:

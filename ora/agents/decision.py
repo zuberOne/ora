@@ -7,6 +7,7 @@ import logging
 import anthropic
 from ora.config import settings
 from ora.agents.verifier import VerificationResult
+from ora.redaction import scrub
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +60,8 @@ def decide(plan_summary: str, verification: VerificationResult) -> tuple[Decisio
         f"  metric_status: {verification.metric_status}\n\n"
         f"What is your decision?"
     )
+    # pod_status embeds kubectl output — scrub before egress.
+    prompt = scrub(prompt)
 
     try:
         response = client.messages.create(

@@ -87,6 +87,28 @@ async def run_pipeline(plan) -> PipelineResult:
             plan.notes = notes
         save_remediation(plan)
 
+    # ── Remediation + approval gates (defense in depth) ────────────────────
+    # The docstring contract: execution requires ORA_REMEDIATION_ENABLED=true
+    # AND plan.approved=true. Enforce it HERE, not just at the call sites —
+    # the /remediations/{id}/run endpoint (and any future caller) must not be
+    # able to bypass the human gate.
+    if not settings.remediation_enabled:
+        log.warning("pipeline[%s]: blocked — ORA_REMEDIATION_ENABLED is off", plan.id)
+        return PipelineResult(
+            plan_id=plan.id, action="blocked_disabled", sandbox_namespace="",
+            verification_healthy=False,
+            decision_rationale="remediation_enabled is off; no cluster writes performed",
+            duration_seconds=_duration(),
+        )
+    if not getattr(plan, "approved", False):
+        log.warning("pipeline[%s]: blocked — plan has not been human-approved", plan.id)
+        return PipelineResult(
+            plan_id=plan.id, action="blocked_unapproved", sandbox_namespace="",
+            verification_healthy=False,
+            decision_rationale="plan.approved is False; human approval required",
+            duration_seconds=_duration(),
+        )
+
     # ── 0. Allowlist gate ──────────────────────────────────────────────────
     # Must happen BEFORE any sandbox is created to close the blast-radius hole.
     prod_ns = plan.staging_namespace or "ora-test"

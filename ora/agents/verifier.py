@@ -11,6 +11,7 @@ import json, logging
 import anthropic
 from ora.config import settings
 from ora.caching import mark_rolling_cache
+from ora.redaction import scrub
 
 log = logging.getLogger(__name__)
 
@@ -146,7 +147,8 @@ def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: 
     from ora.tools.prometheus import query_prometheus as qp
 
     # --- Pre-check: snapshot current pod state for audit evidence ---
-    pre_pod_snapshot = kubectl_get(resource="pods", namespace=sandbox_namespace)
+    # Scrubbed at source: the snapshot is embedded in model prompts below.
+    pre_pod_snapshot = scrub(kubectl_get(resource="pods", namespace=sandbox_namespace))
     log.info("verify_sandbox pre-check pods in %s: %s", sandbox_namespace, pre_pod_snapshot[:200])
 
     client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
@@ -212,14 +214,22 @@ def verify_sandbox(sandbox_namespace: str, alert_name: str, original_namespace: 
                     result.reason = f"{result.reason} [pods observed: {pre_pod_snapshot[:200]}]"
                 return result, _usage
 
-            if block.name == "kubectl_get":
-                result = kubectl_get(**block.input)
-            elif block.name == "query_prometheus":
-                result = qp(**block.input)
-            else:
-                result = f"unknown tool: {block.name}"
+            # Tool failures must not kill the pipeline: with observability degraded
+            # (Prometheus/Loki down) the verifier should still reach a verdict from
+            # whatever evidence it has — feed the error back instead of raising.
+            try:
+                if block.name == "kubectl_get":
+                    result = kubectl_get(**block.input)
+                elif block.name == "query_prometheus":
+                    result = qp(**block.input)
+                else:
+                    result = f"unknown tool: {block.name}"
+            except Exception as e:
+                result = f"tool error: {type(e).__name__}: {e}"
 
-            tool_results.append({"type": "tool_result", "tool_use_id": block.id, "content": result if isinstance(result, str) else json.dumps(result)})
+            # Egress chokepoint: scrub secrets before the result reaches the API
+            # (kubectl pod JSON can carry env values).
+            tool_results.append({"type": "tool_result", "tool_use_id": block.id, "content": scrub(result if isinstance(result, str) else json.dumps(result))})
 
         messages.append({"role": "user", "content": tool_results})
 

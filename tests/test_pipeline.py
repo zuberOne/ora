@@ -37,12 +37,17 @@ def _run(coro):
 @pytest.fixture(autouse=True)
 def _disable_shadow_mode():
     """The pipeline write-path tests exercise cluster mutation, which by design is
-    blocked while shadow_mode is on (the Week-1 prod default). Disable it for these."""
+    blocked while shadow_mode is on (the Week-1 prod default) or while
+    remediation_enabled is off. Open both gates for these tests, regardless of
+    what a local .env says."""
     from ora.config import settings
-    prev = settings.shadow_mode
+    prev_shadow = settings.shadow_mode
+    prev_enabled = settings.remediation_enabled
     settings.shadow_mode = False
+    settings.remediation_enabled = True
     yield
-    settings.shadow_mode = prev
+    settings.shadow_mode = prev_shadow
+    settings.remediation_enabled = prev_enabled
 
 
 class TestShadowMode:
@@ -61,6 +66,33 @@ class TestShadowMode:
             to_thread.assert_not_called()  # no sandbox / apply / anything
         finally:
             settings.shadow_mode = prev
+
+
+class TestExecutionGates:
+    def test_remediation_disabled_blocks_pipeline(self):
+        """With remediation_enabled off, run_pipeline refuses before any cluster work."""
+        from ora.config import settings
+        from ora.remediation_pipeline import run_pipeline
+        prev = settings.remediation_enabled
+        settings.remediation_enabled = False
+        try:
+            with patch("ora.remediation_pipeline.asyncio.to_thread") as to_thread, \
+                 patch("ora.remediation.save_remediation"):
+                result = _run(run_pipeline(_make_plan()))
+            assert result.action == "blocked_disabled"
+            to_thread.assert_not_called()
+        finally:
+            settings.remediation_enabled = prev
+
+    def test_unapproved_plan_blocks_pipeline(self):
+        """run_pipeline itself enforces the human gate — an unapproved plan must
+        not execute even if a caller (e.g. /remediations/{id}/run) skips the check."""
+        from ora.remediation_pipeline import run_pipeline
+        with patch("ora.remediation_pipeline.asyncio.to_thread") as to_thread, \
+             patch("ora.remediation.save_remediation"):
+            result = _run(run_pipeline(_make_plan(approved=False, status="pending")))
+        assert result.action == "blocked_unapproved"
+        to_thread.assert_not_called()
 
 
 class TestPipelineResult:

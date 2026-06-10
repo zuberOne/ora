@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import logging
 import anthropic
 from ora.config import settings
+from ora.redaction import scrub
 
 log = logging.getLogger(__name__)
 
@@ -76,7 +77,9 @@ def classify(alert_payload: dict) -> tuple[Classification, dict]:
             system=_CLASSIFIER_SYSTEM,
             tools=_CLASSIFIER_TOOLS,
             tool_choice={"type": "tool", "name": "submit_classification"},
-            messages=[{"role": "user", "content": f"Classify this alert payload:\n{alert_payload}"}],
+            # Scrub: Alertmanager annotations are operator-controlled free text
+            # and can embed connection strings or tokens.
+            messages=[{"role": "user", "content": scrub(f"Classify this alert payload:\n{alert_payload}")}],
         )
 
         _usage["input_tokens"] += getattr(response.usage, "input_tokens", 0)
