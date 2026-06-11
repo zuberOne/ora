@@ -12,3 +12,6 @@ reports/
 
 # Ora-generated remediation outputs (kept local; the GitOps "PR" lives in reports/gitops/)
 demo_deploy/scenarios/manifests/*-remediation.yaml
+
+# Claude Code project settings (local only)
+.claude/
