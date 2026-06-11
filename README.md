@@ -1,8 +1,5 @@
 # Ora
 
-> [!WARNING]  
-> **This is a WIP project — use at your own risk.**
-
 Autonomous on-call agent. It receives Alertmanager webhooks, investigates the
 alert with Claude using read-only tools, and produces a structured triage
 report. With remediation enabled, it can also draft a fix, **prove it in a
@@ -14,17 +11,39 @@ real, check for recent changes, correlate logs, and hand the engineer a
 structured report (and optionally a verified fix) before they've finished
 reading the page.
 
+> **Status**: shadow-mode (read-only triage) production rollout in progress;
+> the gated remediation pipeline is validated end-to-end on minikube.
+> See [`examples/`](examples/) for real output from a full
+> alert → sandbox-verified fix → GitOps PR run.
+
 ---
 
 ## How it works
 
+```mermaid
+flowchart TD
+    AM[Alertmanager webhook] --> CL["classifier (Haiku)<br/>severity + route"]
+    CL --> TR["triage agent (Sonnet)<br/>bounded read-only tool loop"]
+    TR -- low confidence --> ESC["escalation (Opus)"]
+    TR --> REP["triage report<br/>/reports UI + Slack"]
+    ESC --> REP
+
+    REP -- "remediation enabled,<br/>high confidence" --> PL["planner (Sonnet)<br/>drafts minimal fix"]
+    PL --> GATE{{"HUMAN APPROVAL<br/>+ namespace allowlist<br/>+ shadow-mode hard stop"}}
+    GATE --> SB["TTL'd sandbox namespace<br/>(quota-capped, RBAC-isolated)"]
+    SB --> RED["seed failing workload<br/>assert BROKEN (red gate)"]
+    RED --> FIX[apply fix]
+    FIX --> GREEN["verifier (Haiku)<br/>assert HEALTHY (green gate)"]
+    GREEN --> DEC["decision (Sonnet)<br/>promote / rollback / escalate"]
+    DEC -- promote --> PR["GitOps PR artifact<br/>diff + evidence + rationale"]
+
+    style GATE fill:#fff3cd,stroke:#856404
+    style PR fill:#d4edda,stroke:#155724
 ```
-Alertmanager ─▶ POST /webhook ─▶ triage agent loop ─▶ submit_report ─▶ /reports UI
-                                        │
-                          (if remediation enabled + human-approved)
-                                        ▼
-   sandbox ─▶ seed ─▶ assert-broken ─▶ apply fix ─▶ verify ─▶ decide ─▶ GitOps PR artifact
-```
+
+Every byte sent to the Anthropic API first passes a **redaction boundary**:
+log bodies are allowlisted per workload (default: only postgres/rabbitmq) and
+a secret scrubber runs on all tool output, alert payloads, and prompts.
 
 ### Triage — always on, read-only
 
@@ -63,11 +82,54 @@ anything outside it is refused before a sandbox is even created.
 
 ---
 
+## Production-safety architecture
+
+Ora is designed to be trustable with production credentials. Five mechanisms,
+each independent of the others:
+
+1. **Phased rollout posture.** `ORA_SHADOW_MODE=true` (default) is a hard stop
+   enforced *inside* the pipeline — triage and notify only, every cluster write
+   refused regardless of approvals or flags. Production graduates shadow →
+   gated only deliberately.
+
+2. **Redaction egress boundary** ([`ora/redaction.py`](ora/redaction.py)).
+   Log bodies leave the cluster only for allowlisted workloads
+   (`ORA_LOG_ALLOWLIST`, token-delimited matching); everything else is reduced
+   to line/level counts. A secret scrubber (tokens, connection strings, JWTs,
+   PEM keys, cloud creds) runs unconditionally on **every** API egress — all
+   five model loops, alert payloads, and reports written to disk.
+
+3. **RBAC as the hard wall** ([`deploy/rbac/`](deploy/rbac/README.md)). Python
+   flags are convenience; the cluster enforces the boundary. The `ora`
+   ServiceAccount is read-only (secrets excluded entirely). Write verbs exist
+   only inside live sandbox namespaces via a per-sandbox RoleBinding that
+   `create_sandbox` provisions and GC deletes — with Kubernetes' `bind`
+   anti-escalation scoped by `resourceNames` so Ora can grant itself exactly
+   that one role and nothing more. Ora can *never* write to a production
+   namespace, even if every application-level gate failed.
+
+4. **Defense-in-depth execution gates.** In order, before any cluster write:
+   shadow-mode hard stop → `remediation_enabled` → **explicit human approval
+   per plan** → namespace allowlist. Each returns a distinct terminal action
+   for auditability.
+
+5. **External vantage.** Ora ships as a Docker image (non-root) that runs
+   *outside* the cluster — when the cluster dies, Ora survives to notice: an
+   edge-triggered watchdog emits a synthetic `ClusterAPIUnreachable` alert.
+   The API surface is bearer-token-authed (`ORA_API_TOKEN`) with a loud
+   startup warning when unset.
+
+---
+
 ## Stack
 
 - **FastAPI** — webhook receiver + reports/remediations web UI (port `8023`)
-- **Anthropic SDK** — Claude with adaptive thinking and prompt caching. Multi-model:
-  **Opus** (triage + planning), **Sonnet** (decision), **Haiku** (verification)
+- **Anthropic SDK** — Claude with adaptive thinking and prompt caching.
+  Cost-tuned multi-model topology (all config-driven): **Haiku** classifier
+  gates noise before expensive stages → **Sonnet** triage → **Opus** only on
+  low-confidence escalation → **Sonnet** planner/decision → **Haiku** verifier.
+  A typical full remediation run costs ~$0.30
+  ([see real cost breakdown](examples/remediation-plan.json))
 - **pydantic-settings** — config via `ORA_` env prefix / `.env`
 - **Kubernetes** — `kubectl` for pod/event/log inspection
 - **Prometheus** — PromQL for alert confirmation
@@ -84,16 +146,22 @@ anything outside it is refused before a sandbox is even created.
 
 ```
 ora/
-  agent.py                # triage agent loop, cost tracking, save_report
+  agent.py                # triage agent loop (Sonnet→Opus routing), cost tracking
   config.py               # pydantic-settings (ORA_ prefix)
-  server.py               # FastAPI: /healthz, /webhook, /reports, /remediations
+  server.py               # FastAPI: /healthz, /webhook, /reports, /remediations + bearer auth
+  redaction.py            # egress boundary: log allowlist + secret scrubber
+  store.py                # SQLite incident index + restart-safe alert dedup
+  watchdog.py             # external-vantage cluster-reachability probe (edge-triggered)
   alertmanager.py         # Alertmanager v4 webhook payload schema
-  remediation.py          # RemediationPlan dataclass + persistence
-  remediation_pipeline.py # sandbox → verify → decide → promote/rollback orchestration
+  remediation.py          # Sonnet planner + RemediationPlan persistence
+  remediation_pipeline.py # gates → sandbox → verify → decide → promote/rollback
+  sandbox_gc.py           # reaps expired ora.dev/sandbox=true namespaces
   gitops.py               # open_remediation_pr — local-only GitOps PR artifact
-  sweeper.py              # proactive namespace health sweeper (APScheduler)
-  slack.py                # Slack notification
+  sweeper.py              # APScheduler: namespace sweep + sandbox GC ticks
+  caching.py              # rolling prompt-cache breakpoint helper
+  slack.py                # triage + pipeline-milestone notifications, deep-links
   agents/
+    classifier.py         # Haiku — severity + routing gate ahead of triage
     verifier.py           # Haiku — is the sandbox healthy? (red→green assertion)
     decision.py           # Sonnet — promote/rollback/escalate (forced tool-use)
   tools/
@@ -104,9 +172,13 @@ ora/
     github.py             # recent_commits
     argocd.py             # recent_deploys
     runbook.py            # read_runbook
+    skills.py             # Agent Skills loader (SKILL.md catalogs)
     repo.py               # read_repo_file
     validator.py          # SSV: validator performance / cluster status / operator health
-    remediation_tools.py  # native sandbox lifecycle (ns+quota+limits) + apply
+    remediation_tools.py  # native sandbox lifecycle (ns+quota+limits+RoleBinding) + apply
+deploy/rbac/              # ora-readonly.yaml (shadow) + ora-remediator.yaml (gated) + docs
+examples/                 # real end-to-end run artifacts (PR markdown + plan JSON)
+Dockerfile                # non-root external-vantage image; docker-compose.yml alongside
 demo_deploy/
   argocd-apps/            # root apps: monitoring, ora-demo
   crossplane/             # LEGACY: old XRD-based sandbox (replaced by native namespaces)
@@ -251,10 +323,13 @@ ArgoCD syncs broken workloads
 | `ORA_LOKI_URL` | `http://loki:3100` | Loki base URL |
 | `ORA_ARGOCD_URL` / `ORA_ARGOCD_TOKEN` | *(empty)* | ArgoCD API for `recent_deploys` |
 | `ORA_GITHUB_TOKEN` / `ORA_GITHUB_ORG` | *(empty)* | GitHub read PAT + org for `recent_commits` (optional) |
-| `ORA_MODEL` | `claude-opus-4-8` | Triage/planning model |
+| `ORA_MODEL` | `claude-opus-4-8` | Triage/planning model (classifier/escalation/decision/verifier models configurable separately) |
 | `ORA_MAX_TOOL_ITERATIONS` | `8` | Max tool calls per investigation |
 | `ORA_KUBECTL_CONTEXT` | `minikube` | kubectl context |
 | `ORA_DEDUP_WINDOW_MINUTES` | `30` | Suppress duplicate alerts within this window |
+| `ORA_SHADOW_MODE` | `true` | Hard stop on all cluster writes — triage + notify only |
+| `ORA_API_TOKEN` | *(empty)* | Bearer token for all routes except `/healthz`; **required** for any non-localhost deployment |
+| `ORA_LOG_ALLOWLIST` | `psql, postgres, rabbit, rabbitmq` | Workloads whose log bodies may reach the Anthropic API; all others summarized to counts |
 | `ORA_REMEDIATION_ENABLED` | `false` | Enable the sandbox→verify→GitOps remediation pipeline |
 | `ORA_REMEDIABLE_NAMESPACES` | `[]` | Blast-radius allowlist (JSON list) |
 | `ORA_SLACK_WEBHOOK_URL` | *(empty)* | Slack incoming webhook (optional) |
