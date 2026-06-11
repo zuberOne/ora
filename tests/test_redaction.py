@@ -228,3 +228,28 @@ def test_scrub_handles_empty():
     from ora.redaction import scrub
     assert scrub("") == ""
     assert scrub(None) is None
+
+
+# ---------------------------------------------------------------------------
+# 10. save_report scrubs the alert payload before writing to disk
+# ---------------------------------------------------------------------------
+
+def test_save_report_scrubs_alert_payload(tmp_path, monkeypatch):
+    import json
+    from ora import agent as agent_mod
+    from ora.config import settings
+
+    monkeypatch.setattr(settings, "reports_dir", str(tmp_path))
+
+    alert_payload = {
+        "commonLabels": {"alertname": "TestAlert"},
+        "annotations": {"runbook": "https://user:s3cr3t_pass@internal.example.com/runbook"},
+    }
+    report = {"summary": "test triage"}
+
+    path = agent_mod.save_report(alert_payload, report)
+
+    saved = json.loads(path.read_text())
+    raw = json.dumps(saved["alert"])
+    assert "s3cr3t_pass" not in raw
+    assert "[REDACTED-SECRET]" in raw

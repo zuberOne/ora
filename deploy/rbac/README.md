@@ -111,8 +111,8 @@ users:
     token: ${TOKEN}
 KUBECONFIG
 
-# 4. Mount ora-kubeconfig.yaml into the Ora container at /etc/ora/kubeconfig
-#    and set KUBECONFIG=/etc/ora/kubeconfig in the container environment.
+# 4. Mount ora-kubeconfig.yaml into the Ora container at /home/ora/.kube/config
+#    (read-only) — the default path used by kubectl inside the container.
 ```
 
 Keep `ora-kubeconfig.yaml` out of version control — it contains a long-lived

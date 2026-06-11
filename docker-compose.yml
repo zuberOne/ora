@@ -18,7 +18,7 @@ services:
 
     volumes:
       # kubeconfig — read-only; Ora runs outside the cluster on purpose.
-      - "${HOME}/.kube/config:/root/.kube/config:ro"
+      - "${HOME}/.kube/config:/home/ora/.kube/config:ro"
       # Persistent state: SQLite incident index, triage reports, gitops artifacts.
       - ora-data:/data
 

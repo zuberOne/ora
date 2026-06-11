@@ -361,9 +361,12 @@ def save_report(alert_payload: dict, report: dict, meta: dict | None = None) -> 
     filename = f"{ts}_{alert_name}.json"
     path = reports_dir / filename
 
+    # Scrub the alert payload before writing to disk: annotations are
+    # operator-controlled free text and may embed credentials or tokens.
+    scrubbed_alert = json.loads(scrub(json.dumps(alert_payload)))
     payload: dict = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "alert": alert_payload,
+        "alert": scrubbed_alert,
         "report": report,
     }
     if meta is not None:

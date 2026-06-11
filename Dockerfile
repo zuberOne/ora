@@ -2,7 +2,7 @@
 # Runs OUTSIDE the cluster so it can observe and notify when the k8s API is unreachable.
 #
 # Runtime requirements (supplied at `docker run` / docker-compose time):
-#   - kubeconfig mounted at /root/.kube/config (read-only)
+#   - kubeconfig mounted at /home/ora/.kube/config (read-only)
 #   - ORA_KUBECTL_CONTEXT      — kubectl context name matching the mounted kubeconfig
 #   - ORA_ANTHROPIC_API_KEY    — Anthropic API key
 #   - other ORA_* env vars as documented in docs/DEPLOY.md
@@ -20,6 +20,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
+# ── non-root user ─────────────────────────────────────────────────────────────
+RUN useradd -m -u 1000 -s /bin/sh ora
+
 # ── app ──────────────────────────────────────────────────────────────────────
 WORKDIR /app
 
@@ -32,12 +35,16 @@ COPY ora/ ./ora/
 RUN pip install --no-cache-dir .
 
 # ── runtime dirs ─────────────────────────────────────────────────────────────
-# Default state/reports paths live under /app; override via ORA_STATE_DB_PATH
+# Default state/reports paths live under /data; override via ORA_STATE_DB_PATH
 # and ORA_REPORTS_DIR to point at a named volume for persistence across restarts.
-RUN mkdir -p /data/reports /data/gitops
+RUN mkdir -p /data/reports /data/gitops /home/ora/.kube \
+    && chown -R ora:ora /data /app /home/ora/.kube
+
+USER ora
 
 EXPOSE 8023
 
-# kubeconfig is mounted at runtime:  -v ~/.kube/config:/root/.kube/config:ro
+# kubeconfig is mounted at runtime:
+#   -v ~/.kube/config:/home/ora/.kube/config:ro
 # Secrets come from env (ORA_ANTHROPIC_API_KEY, etc.) or an --env-file.
 CMD ["ora-server"]

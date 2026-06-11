@@ -1,7 +1,7 @@
 import json
 import subprocess
 from ora.config import settings
-from ora.redaction import redact_logs
+from ora.redaction import redact_logs, scrub
 from ora.tools.registry import TOOL_HANDLERS
 
 
@@ -54,7 +54,9 @@ def kubectl_get(
 
 
 def kubectl_describe(resource: str, namespace: str, name: str) -> str:
-    return _run("describe", resource, name, "-n", namespace)
+    # scrub() inline: describe output can embed env vars, event messages, or
+    # echoed container args that carry credentials.
+    return scrub(_run("describe", resource, name, "-n", namespace))
 
 
 def kubectl_logs(pod: str, namespace: str, container: str | None = None, tail: int = 100) -> str:
