@@ -333,6 +333,7 @@ ArgoCD syncs broken workloads
 | `ORA_REMEDIATION_ENABLED` | `false` | Enable the sandbox→verify→GitOps remediation pipeline |
 | `ORA_REMEDIABLE_NAMESPACES` | `[]` | Blast-radius allowlist (JSON list) |
 | `ORA_SLACK_WEBHOOK_URL` | *(empty)* | Slack incoming webhook (optional) |
+| `ORA_SMTP_HOST` / `ORA_EMAIL_TO` | *(empty)* | SMTP email notifications — set both to enable; works alongside or instead of Slack |
 
 ---
 

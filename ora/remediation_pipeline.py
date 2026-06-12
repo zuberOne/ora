@@ -49,7 +49,7 @@ async def run_pipeline(plan) -> PipelineResult:
     from ora.agents.decision import decide
     from ora.remediation import _compute_cost
     from ora.remediation import save_remediation
-    from ora.slack import post_pipeline_update
+    from ora.notify import notify_pipeline_update
     import ora.gitops as _gitops
     from ora.config import settings
 
@@ -58,12 +58,12 @@ async def run_pipeline(plan) -> PipelineResult:
     report_id = getattr(plan, "report_id", None) or None
 
     def _notify(stage: str, detail: str = ""):
-        # Slack milestones never break the pipeline (post_pipeline_update
-        # already swallows transport errors; this guards import-time surprises).
+        # Milestones never break the pipeline (each channel already swallows
+        # transport errors; this guards import-time surprises).
         try:
-            post_pipeline_update(plan.id, stage, detail=detail, report_id=report_id)
+            notify_pipeline_update(plan.id, stage, detail=detail, report_id=report_id)
         except Exception:
-            log.exception("pipeline[%s]: slack milestone %s failed", plan.id, stage)
+            log.exception("pipeline[%s]: milestone %s failed", plan.id, stage)
 
     def _duration():
         return asyncio.get_event_loop().time() - t0

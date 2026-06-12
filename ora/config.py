@@ -51,6 +51,17 @@ class Settings(BaseSettings):
     log_allowlist: list = ["psql", "postgres", "rabbit", "rabbitmq"]
     redaction_patterns: list = []
 
+    # ── Email notifications (SMTP; parallel/alternative channel to Slack) ─
+    # Disabled until both smtp_host and email_to are set. STARTTLS by default;
+    # disable only for a trusted in-VPC relay.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_starttls: bool = True
+    smtp_username: str = ""
+    smtp_password: str = ""
+    email_from: str = ""
+    email_to: list = []
+
     # ── Skills (Claude Code Agent Skills: SKILL.md + frontmatter) ─────────
     # Repo roots or .claude/skills dirs; Ora rglobs for SKILL.md under each.
     skills_dirs: list = []

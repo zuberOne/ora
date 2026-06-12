@@ -66,57 +66,27 @@ writes to the remediable namespace itself (fixes ship as GitOps PR artifacts).
 ## Minting a kubeconfig for the `ora` SA (long-lived token)
 
 The Ora container runs outside the cluster, so it needs a static kubeconfig.
-Create a long-lived token using the `kubernetes.io/service-account-token`
-annotation method (works on Kubernetes ≥ 1.24):
+`ora-token.yaml` creates a long-lived token via the
+`kubernetes.io/service-account-token` annotation method (Kubernetes ≥ 1.24),
+and `mint-kubeconfig.sh` turns it into a standalone kubeconfig:
 
 ```bash
-# 1. Create the token Secret
-kubectl apply -f - <<EOF
-apiVersion: v1
-kind: Secret
-metadata:
-  name: ora-token
-  namespace: ora-system
-  annotations:
-    kubernetes.io/service-account.name: ora
-type: kubernetes.io/service-account-token
-EOF
+# 1. Create the long-lived token Secret (token populates near-instantly)
+kubectl apply -f deploy/rbac/ora-token.yaml
 
-# 2. Wait for the token to be populated (usually instant)
-kubectl -n ora-system get secret ora-token -o jsonpath='{.data.token}' | base64 -d | head -c 20 && echo "..."
+# 2. Mint the kubeconfig (run with admin credentials). Override the API server
+#    address when the admin kubeconfig's isn't reachable from the Ora host:
+#    ORA_API_SERVER=https://10.0.0.5:6443 ./deploy/rbac/mint-kubeconfig.sh ...
+./deploy/rbac/mint-kubeconfig.sh > ora-kubeconfig
 
-# 3. Extract cluster info and build the kubeconfig
-CLUSTER_NAME=$(kubectl config current-context)
-SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
-CA=$(kubectl -n ora-system get secret ora-token -o jsonpath='{.data.ca\.crt}')
-TOKEN=$(kubectl -n ora-system get secret ora-token -o jsonpath='{.data.token}' | base64 -d)
-
-cat > ora-kubeconfig.yaml <<KUBECONFIG
-apiVersion: v1
-kind: Config
-clusters:
-- cluster:
-    certificate-authority-data: ${CA}
-    server: ${SERVER}
-  name: ${CLUSTER_NAME}
-contexts:
-- context:
-    cluster: ${CLUSTER_NAME}
-    user: ora
-  name: ora
-current-context: ora
-users:
-- name: ora
-  user:
-    token: ${TOKEN}
-KUBECONFIG
-
-# 4. Mount ora-kubeconfig.yaml into the Ora container at /home/ora/.kube/config
-#    (read-only) — the default path used by kubectl inside the container.
+# 3. Copy ora-kubeconfig to the Ora host, mount it read-only at
+#    /home/ora/.kube/config (see docker-compose.yml), and set
+#    ORA_KUBECTL_CONTEXT=ora in .env.
 ```
 
-Keep `ora-kubeconfig.yaml` out of version control — it contains a long-lived
-bearer token.
+Keep `ora-kubeconfig` out of version control — it contains a long-lived bearer
+token (the repo `.gitignore` covers it). Rotate by deleting and re-applying the
+Secret, then re-minting.
 
 ## Verifying permissions with `kubectl auth can-i`
 

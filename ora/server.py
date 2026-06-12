@@ -17,7 +17,7 @@ from ora.alertmanager import AlertmanagerWebhook
 from ora.config import settings
 from ora.remediation import run_remediation_planner, save_remediation
 from ora.remediation_pipeline import run_pipeline
-from ora.slack import post_to_slack
+from ora.notify import notify_report
 from ora.sweeper import start_sweeper
 from ora.watchdog import start_watchdog
 from ora import store
@@ -1013,7 +1013,7 @@ def _handle(payload: dict) -> None:
                         log.info("remediation pipeline started: %s", remediation_plan.id)
             except Exception:
                 log.exception("remediation planner failed")
-        post_to_slack(payload, report)
+        notify_report(payload, report)
     except Exception:
         log.exception("ora pipeline failed")
     finally:

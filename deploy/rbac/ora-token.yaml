@@ -1,0 +1,27 @@
+# =============================================================================
+# Ora — Long-Lived API Token for the `ora` ServiceAccount
+# =============================================================================
+# Ora runs OUTSIDE the cluster (docker compose on a VM/workstation), so it
+# authenticates with a static kubeconfig minted from this Secret. Kubernetes
+# ≥ 1.24 no longer auto-creates SA token Secrets; the annotation below asks the
+# token controller to populate one explicitly.
+#
+# Apply (requires ora-readonly.yaml applied first):
+#   kubectl apply -f deploy/rbac/ora-token.yaml
+#
+# Then mint the kubeconfig:
+#   ./deploy/rbac/mint-kubeconfig.sh > ora-kubeconfig
+#
+# Rotate by deleting and re-applying this Secret, then re-minting.
+# =============================================================================
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ora-token
+  namespace: ora-system
+  labels:
+    app.kubernetes.io/managed-by: ora
+    ora.dev/component: infrastructure
+  annotations:
+    kubernetes.io/service-account.name: ora
+type: kubernetes.io/service-account-token

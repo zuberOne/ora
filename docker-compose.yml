@@ -18,6 +18,10 @@ services:
 
     volumes:
       # kubeconfig — read-only; Ora runs outside the cluster on purpose.
+      # On a VM next to the cluster, mint a least-privilege kubeconfig for the
+      # `ora` SA (deploy/rbac/mint-kubeconfig.sh), mount it instead, and set
+      # ORA_KUBECTL_CONTEXT=ora in .env:
+      #   - "./ora-kubeconfig:/home/ora/.kube/config:ro"
       - "${HOME}/.kube/config:/home/ora/.kube/config:ro"
       # Persistent state: SQLite incident index, triage reports, gitops artifacts.
       - ora-data:/data

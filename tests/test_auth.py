@@ -32,7 +32,7 @@ def _make_client(token: str, tmp_path):
 
     # Prevent background tasks / triage from running during tests
     with patch("ora.server.triage_with_routing", return_value=({}, {})), \
-         patch("ora.server.post_to_slack"), \
+         patch("ora.server.notify_report"), \
          patch("ora.server.save_report", return_value=Path(db_path)):
         from ora.server import app
         client = TestClient(app, raise_server_exceptions=True)

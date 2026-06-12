@@ -15,3 +15,6 @@ demo_deploy/scenarios/manifests/*-remediation.yaml
 
 # Claude Code project settings (local only)
 .claude/
+
+# Minted SA kubeconfig — long-lived bearer token, never commit
+ora-kubeconfig*
