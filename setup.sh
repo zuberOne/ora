@@ -3,6 +3,9 @@
 # Usage:
 #   ./setup.sh                   # basic setup
 #   GH_PAT=ghp_... ./setup.sh    # also add private GitHub repo to ArgoCD
+
+### THIS IS SETUP FOR DEMO ###
+
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
